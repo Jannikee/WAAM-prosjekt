@@ -42,23 +42,24 @@ FORM = "I"                     # "RETT", "L", "U", "T" eller "I"
 
 LAG_JBI = True              # False = kun XY-forhåndsvisning
 LAGRE_BILDE = True
-VIS_BANE = True          # True = åpne plottvinduet i VS Code
+VIS_BANE = False         # True = åpne plottvinduet i VS Code
 TEST_UTEN_SVEIS = False         # Relevant KUN hvis LAG_JBI=True
 LAG_OVERSIKT = True             # Lagrer oversikt (type, parametere, dato) i mappen "Oversikt"
 
 # Basisgeometri og lag
 LENGDE = 100.0                 # RETT: hel lengde; L: total; U: per arm
-ANTALL_LAG = 20
+ANTALL_LAG = 16
 LAGHOYDE = 1.7
-X_START, Y_START, Z_START = -75.0, -72.0, 70
+X_START, Y_START, Z_START = -75.0, -64.0, 82
 VEKSLENDE = True
 FLERE_PUNKTER = True
 PUNKTAVSTAND = 5.0
 
 # Hastighet - separate innstillinger for rette deler, L og U
 SVEISEHASTIGHET = 7.0          # mm/s, rett strekning
-HASTIGHET_L = 7.0              # mm/s, ved L-hjørner (90 grader)
-HASTIGHET_U = 12.0              # mm/s, ved U-svinger (180 grader)
+FORSTE_LAG_HASTIGHET = 12.0    # mm/s, rette strekninger paa lag 1 (alle former). None = samme som SVEISEHASTIGHET
+HASTIGHET_L = None             # mm/s, ved L-hjørner (90 grader). None = samme fart som rette strekninger paa laget
+HASTIGHET_U = 12.0             # mm/s, ved U-svinger (MOVC, 180 grader). None = samme fart som rette strekninger paa laget
 SONE_L_MM = 10.0               # mm før og etter L-hjørnet
 SONE_U_MM = 3.0               # mm før og etter U-svingen
 
@@ -86,15 +87,17 @@ T_SLUTT_X_OFFSET = 0.0        # 0 = slutt rett under start (ikke koblet sammen)
 I_BUNNLENGDE = None          # None = samme som T_TOPPLENGDE; bunnhatten sentreres under stammen
 
 # Sveiseprosess og robot
-PROGRAM = "ARGF2"
+PROGRAM = "ARGF2"             # sveiseprogram for lag 2 og oppover
+PROGRAM_LAG1 = "ARGF1"        # sveiseprogram for lag 1 (160 A). None = samme som PROGRAM
 WAITTIME = 30                 # sekunder etter ARCOF
 
 # Vifte og ventetid mellom lag. Etter ARCOF (og for hvert lag der det er valgt):
 #   1. vifte PAA   2. TIMER WAITTIME   3. WAIT IN# (hvis VENT_TEMP)   4. vifte AV   5. neste lag (ARCON)
 # Temperaturen avgjores ikke i JBI: signalet IN#(VENT_IN_NR) settes utenfra (PC/logger).
-VIFTE_MODUS = "av"            # "av" = ingen vifte, "hvert_lag" = etter hvert lag, "kun_slutt" = bare etter siste lag
+VIFTE_MODUS = "hvert_lag"            # "av" = ingen vifte, "hvert_lag" = etter hvert lag, "kun_slutt" = bare etter siste lag
 VIFTE_UTGANG = 9              # OT#(n) som styrer viften
 VENT_TEMP = False             # True = vent paa IN#(VENT_IN_NR)=ON etter hvert lag (ikke etter siste)
+WAITVIFTE = 15                 # sekunder å vente etter vifte
 VENT_IN_NR = 17                 # IN#(n) som er ON naar roboten kan fortsette (nivaasignal)
 USER = 1
 TOOL = 1
@@ -123,7 +126,12 @@ OPP_VED_U = True      # reis opp gjennom U-svingene (loddrett gjennom hele sving
 OPP_NED_MM = 10.0     # mm brenneren bruker på å reise seg før / legge seg ned etter
 
 BASE_DIR = Path(__file__).resolve().parent
-MAKRO = f"MACRO1 MJ#(0) {PROGRAM}"
+def makro_for(lag):
+    """Sveisemakro for lag (0 = lag 1)."""
+    program = PROGRAM_LAG1 if (lag == 0 and PROGRAM_LAG1) else PROGRAM
+    return f"MACRO1 MJ#(0) {program}"
+
+
 RCONF = "1," + ",".join(["0"] * 23)
 
 # ============================================================
@@ -378,12 +386,14 @@ def baneinstruksjoner(segmenter):
     return resultat
 
 
-def innstillinger_for(sone):
+def innstillinger_for(sone, lag=1):
+    """(fart, vinkel) for en sone. lag er 0-indeksert: lag 0 = lag 1 (eget program/fart)."""
+    rett = FORSTE_LAG_HASTIGHET if (lag == 0 and FORSTE_LAG_HASTIGHET) else SVEISEHASTIGHET
     if sone == "L":
-        return HASTIGHET_L, VINKEL_L
+        return (HASTIGHET_L or rett), VINKEL_L
     if sone == "U":
-        return HASTIGHET_U, VINKEL_U
-    return SVEISEHASTIGHET, VINKEL_RETT
+        return (HASTIGHET_U or rett), VINKEL_U
+    return rett, VINKEL_RETT
 
 
 # ============================================================
@@ -459,7 +469,7 @@ def hjorner_langs_banen(segmenter):
             pts = [seg.fra, *seg.sving, seg.til]
             lengde = sum(avstand(a, b) for a, b in zip(pts, pts[1:]))
             t_inn = _retning(segmenter[i-1].fra, segmenter[i-1].til) if i > 0 else _retning(seg.fra, seg.sving[0])
-            p2 = seg.sving[1]
+            p2 = seg.sving[-1]
             kryss = t_inn[0] * (p2[1] - seg.fra[1]) - t_inn[1] * (p2[0] - seg.fra[0])
             ut.append((start[i] + lengde / 2, pi if kryss > 0 else -pi, lengde / 2, "U"))
         elif i + 1 < len(segmenter) and ulike_retninger(seg, segmenter[i + 1]):
@@ -587,9 +597,9 @@ def skriv_jbi(segmenter):
                 kommando += f" ACC={ACC:d} DEC={DEC:d}"
         instruksjoner.append(kommando)
 
-    def bue_paa():
+    def bue_paa(lag):
         if not TEST_UTEN_SVEIS:
-            instruksjoner.extend([MAKRO, "ARCON"])
+            instruksjoner.extend([makro_for(lag), "ARCON"])
 
     def bue_av(siste=False):
         if TEST_UTEN_SVEIS:
@@ -597,13 +607,15 @@ def skriv_jbi(segmenter):
         vifte = VIFTE_MODUS == "hvert_lag" or (VIFTE_MODUS == "kun_slutt" and siste)
         instruksjoner.append("ARCOF")
         if vifte:
+            instruksjoner.append(f"TIMER T={5}")
             instruksjoner.append(f"DOUT OT#({VIFTE_UTGANG}) ON")
-        instruksjoner.append(f"TIMER T={WAITTIME}")
+        instruksjoner.append(f"PAUSE")
         if VENT_TEMP and not siste:
             # WAIT sjekker tilstanden: er signalet allerede ON gaar roboten videre med en gang
             instruksjoner.append(f"WAIT IN#({VENT_IN_NR})=ON")
         if vifte:
             instruksjoner.append(f"DOUT OT#({VIFTE_UTGANG}) OFF")
+            instruksjoner.append(f"TIMER T={WAITVIFTE}")
 
     def lagvinkler(deler, lag):
         """Startvinkel + vinkel per punkt. Sidevinkel speiles på lag som kjøres motsatt vei."""
@@ -633,9 +645,9 @@ def skriv_jbi(segmenter):
                 flytt(start_xy[0], start_xy[1], STARTPOS[2], fart=FLYTTHASTIGHET, vinkel=v_start)
                 flytt(start_xy[0], start_xy[1], z, fart=FLYTTHASTIGHET, vinkel=v_start)
         instruksjoner.append(f"*LAG{lag+1}")
-        bue_paa()
+        bue_paa(lag)
         for (xy, bevegelse, sone, er_l_punkt), (psi, kjore, side) in zip(baneinstruksjoner(deler), vinkler):
-            fart, vinkel = innstillinger_for(sone)
+            fart, vinkel = innstillinger_for(sone, lag)
             vinkel = vippet_vinkel(vinkel, psi, kjore, side)
             pl = PL_L if er_l_punkt else None
             flytt(xy[0], xy[1], z, bevegelse=bevegelse,
@@ -697,8 +709,9 @@ def samle_parametere(segmenter):
         ("Lag", "FLERE_PUNKTER", FLERE_PUNKTER),
         ("Lag", "PUNKTAVSTAND (mm)", PUNKTAVSTAND),
         ("Hastighet", "SVEISEHASTIGHET (mm/s)", SVEISEHASTIGHET),
-        ("Hastighet", "HASTIGHET_L (mm/s)", HASTIGHET_L),
-        ("Hastighet", "HASTIGHET_U (mm/s)", HASTIGHET_U),
+        ("Hastighet", "FORSTE_LAG_HASTIGHET (mm/s)", FORSTE_LAG_HASTIGHET),
+        ("Hastighet", "HASTIGHET_L (mm/s)", HASTIGHET_L or "samme som rett"),
+        ("Hastighet", "HASTIGHET_U (mm/s)", HASTIGHET_U or "samme som rett"),
         ("Hastighet", "FLYTTHASTIGHET (mm/s)", FLYTTHASTIGHET),
         ("Hastighet", "LEDDHASTIGHET (VJ %)", LEDDHASTIGHET),
         ("Hastighet", "SONE_L_MM / SONE_U_MM", f"{SONE_L_MM} / {SONE_U_MM}"),
@@ -708,6 +721,7 @@ def samle_parametere(segmenter):
         ("Streng", "OVERLAP", OVERLAP),
         ("Streng", "Senteravstand (mm)", round(senteravstand(), 3)),
         ("Sveiseprosess", "PROGRAM", PROGRAM),
+        ("Sveiseprosess", "PROGRAM_LAG1", PROGRAM_LAG1),
         ("Sveiseprosess", "WAITTIME (s)", WAITTIME),
         ("Vifte/vent", "VIFTE_MODUS / VIFTE_UTGANG", f"{VIFTE_MODUS} / {VIFTE_UTGANG}"),
         ("Vifte/vent", "VENT_TEMP / VENT_IN_NR", f"{VENT_TEMP} / {VENT_IN_NR}"),
@@ -753,10 +767,12 @@ def skriv_oversikt(segmenter, jbi_instruksjoner=None, bildefil=None):
     sveiselengde = lengde_lag * ANTALL_LAG
     teoretisk_hoyde = ANTALL_LAG * LAGHOYDE
     # Grov tid: kun sveisebevegelser, uten oppstart/ventetid
-    tid_s = sum(
-        avstand(a[0], b[0]) / innstillinger_for(b[2])[0]
-        for a, b in zip([(segmenter[0].fra, "", "", False), *bevegelser], bevegelser)
-    ) * ANTALL_LAG
+    def tid_lag(lag):
+        return sum(
+            avstand(a[0], b[0]) / innstillinger_for(b[2], lag)[0]
+            for a, b in zip([(segmenter[0].fra, "", "", False), *bevegelser], bevegelser)
+        )
+    tid_s = tid_lag(0) + tid_lag(1) * (ANTALL_LAG - 1)
     ventetid_s = 0 if TEST_UTEN_SVEIS else WAITTIME * ANTALL_LAG
     start, slutt = segmenter[0].fra, segmenter[-1].til
 
@@ -823,13 +839,15 @@ def skriv_oversikt(segmenter, jbi_instruksjoner=None, bildefil=None):
         "Antall lag": ANTALL_LAG,
         "Laghoyde mm": LAGHOYDE,
         "Sveisehastighet mm/s": SVEISEHASTIGHET,
-        "Hastighet L mm/s": HASTIGHET_L,
-        "Hastighet U mm/s": HASTIGHET_U,
+        "Hastighet L mm/s": HASTIGHET_L or "samme som rett",
+        "Hastighet U mm/s": HASTIGHET_U or "samme som rett",
         "Beadwidth mm": BEADWIDTH,
         "Overlap": OVERLAP,
         "Senteravstand mm": round(senteravstand(), 3),
         "Lengde mm": T_TOPPLENGDE if FORM in ("T", "I") else LENGDE,
         "Program": PROGRAM,
+        "Program lag 1": PROGRAM_LAG1 or PROGRAM,
+        "Fart lag 1 mm/s": FORSTE_LAG_HASTIGHET or SVEISEHASTIGHET,
         "Vekslende": "Ja" if VEKSLENDE else "Nei",
         "Sveiselengde totalt mm": round(sveiselengde, 1),
         "Oversiktsfil": txt.name,

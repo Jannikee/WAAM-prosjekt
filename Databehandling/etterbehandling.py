@@ -19,7 +19,7 @@ from felles import (BEHANDLET, EXCEL_FIL, LOGG_KOLONNER, META_KOLONNER,
                     UBEHANDLET, tall, tid, tolk_mappenavn)
 
 # ======================== ENDRBARE VERDIER ========================
-MAKS_PAUSE_MIN = 5
+MAKS_PAUSE_MIN = 60
 MAPPE_TIL_SVEIS = {}        # f.eks. {'130_10': 5} hvis Excel-match er tvetydig
 
 # Torrkjoring (deles i lag etter Z)
