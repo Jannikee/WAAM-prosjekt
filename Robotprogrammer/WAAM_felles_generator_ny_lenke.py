@@ -99,6 +99,22 @@ VIFTE_UTGANG = 9              # OT#(n) som styrer viften
 VENT_TEMP = False             # True = vent paa IN#(VENT_IN_NR)=ON etter hvert lag (ikke etter siste)
 WAITVIFTE = 15                 # sekunder å vente etter vifte
 VENT_IN_NR = 17                 # IN#(n) som er ON naar roboten kan fortsette (nivaasignal)
+# Pause mellom lag (fra buen slukker til neste buestart), fra varmemodell.py:
+#   pause(n) = PAUSE_START + PAUSE_PER_LAG * (n - 3)  for lag n >= 3. Etter lag 1 alltid manuell PAUSE.
+PAUSE_MODUS = "formel"        # "manuell" = PAUSE etter hvert lag, "formel" = TIMER per lag
+PAUSE_START = 104.0           # s, pause foer lag 3
+PAUSE_PER_LAG = 2.0           # s ekstra per lag (ca. 1 s per mm hoyde)
+
+
+def pause_for(n):
+    """Hele pausen (s) foer lag n (1-basert) etter formelen."""
+    return PAUSE_START + PAUSE_PER_LAG * (n - 3)
+
+
+def timer_for(n, vifte):
+    """TIMER-verdi foer lag n: pausen minus de faste TIMER-ene rundt viften."""
+    fast = (5 + WAITVIFTE) if vifte else 0
+    return max(pause_for(n) - fast, 0.0)
 USER = 1
 TOOL = 1
 FLYTTHASTIGHET = 11.0       # mm/s, bevegelse uten bue
@@ -601,7 +617,7 @@ def skriv_jbi(segmenter):
         if not TEST_UTEN_SVEIS:
             instruksjoner.extend([makro_for(lag), "ARCON"])
 
-    def bue_av(siste=False):
+    def bue_av(lag, siste=False):
         if TEST_UTEN_SVEIS:
             return
         vifte = VIFTE_MODUS == "hvert_lag" or (VIFTE_MODUS == "kun_slutt" and siste)
@@ -609,9 +625,12 @@ def skriv_jbi(segmenter):
         if vifte:
             instruksjoner.append(f"TIMER T={5}")
             instruksjoner.append(f"DOUT OT#({VIFTE_UTGANG}) ON")
-        instruksjoner.append(f"PAUSE")
+        if PAUSE_MODUS == "manuell" or lag == 0 or siste:
+            instruksjoner.append("PAUSE")          # etter lag 1: vent manuelt til < 150 C
+        else:
+            rest = timer_for(lag + 2, vifte)       # lag er 0-basert, neste lag har nr lag+2
+            instruksjoner.append(f"TIMER T={rest:.1f}")
         if VENT_TEMP and not siste:
-            # WAIT sjekker tilstanden: er signalet allerede ON gaar roboten videre med en gang
             instruksjoner.append(f"WAIT IN#({VENT_IN_NR})=ON")
         if vifte:
             instruksjoner.append(f"DOUT OT#({VIFTE_UTGANG}) OFF")
@@ -652,7 +671,7 @@ def skriv_jbi(segmenter):
             pl = PL_L if er_l_punkt else None
             flytt(xy[0], xy[1], z, bevegelse=bevegelse,
                   fart=fart, vinkel=vinkel, pl=pl)
-        bue_av(siste=(lag == ANTALL_LAG - 1))
+        bue_av(lag, siste=(lag == ANTALL_LAG - 1))
         siste_xy = deler[-1].til
 
     flytt(siste_xy[0], siste_xy[1], SLUTTPOS[2], fart=FLYTTHASTIGHET)
@@ -723,6 +742,7 @@ def samle_parametere(segmenter):
         ("Sveiseprosess", "PROGRAM", PROGRAM),
         ("Sveiseprosess", "PROGRAM_LAG1", PROGRAM_LAG1),
         ("Sveiseprosess", "WAITTIME (s)", WAITTIME),
+        ("Vifte/vent", "PAUSE_MODUS / START / PER_LAG", f"{PAUSE_MODUS} / {PAUSE_START} / {PAUSE_PER_LAG}"),
         ("Vifte/vent", "VIFTE_MODUS / VIFTE_UTGANG", f"{VIFTE_MODUS} / {VIFTE_UTGANG}"),
         ("Vifte/vent", "VENT_TEMP / VENT_IN_NR", f"{VENT_TEMP} / {VENT_IN_NR}"),
         ("Robot", "USER / TOOL", f"{USER} / {TOOL}"),
@@ -773,7 +793,12 @@ def skriv_oversikt(segmenter, jbi_instruksjoner=None, bildefil=None):
             for a, b in zip([(segmenter[0].fra, "", "", False), *bevegelser], bevegelser)
         )
     tid_s = tid_lag(0) + tid_lag(1) * (ANTALL_LAG - 1)
-    ventetid_s = 0 if TEST_UTEN_SVEIS else WAITTIME * ANTALL_LAG
+    if TEST_UTEN_SVEIS:
+        ventetid_s = 0
+    elif PAUSE_MODUS == "formel":
+        ventetid_s = sum(pause_for(n) for n in range(3, ANTALL_LAG + 1))   # + manuell pause etter lag 1
+    else:
+        ventetid_s = WAITTIME * ANTALL_LAG
     start, slutt = segmenter[0].fra, segmenter[-1].til
 
     linjer = [
