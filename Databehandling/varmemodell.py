@@ -256,6 +256,97 @@ def foreslaa_pauser(lag, p, g, vifte, T_maal, antall):
     return ut
 
 
+def topp_pauser(lag, p, g, vifte, antall, ref_lag=(3, 4, 5), ref_pause=None, kriterium="start"):
+    """Montevecchi-prinsippet uten FEM: en node per lag i veggen + plate-node.
+    Ventetiden velges saa TOPP-noden har samme temperatur ved hver lagstart.
+    Maalet er topptemperaturen ved start av ref_lag naar pausen er ref_pause (s)."""
+    E_med = med([l["E"] for l in lag if l["nr"] >= 2])
+    t_med = med([l["buetid"] for l in lag if l["nr"] >= 2])
+    data = {l["nr"]: l for l in lag}
+    Cl = CP_ALU * g.m_lag                                # J/K per lag
+    Gl = K_ALU * g.A_fot / (LAGHOYDE_MM / 1000)          # W/K mellom to lag
+    f = p["f_vifte"] if vifte else 1.0
+    Hside = p["h"] * f * g.omkrets * LAGHOYDE_MM / 1000  # tap fra sidene per lag
+    Htopp = p["h"] * f * g.A_fot
+
+    def stegn(T, sek, Q, bue_paa):
+        # T[0] = plate, T[1..n] = lag. Implisitt Euler, tridiagonal (Thomas).
+        n = len(T) - 1
+        ff = 1.0 if bue_paa else f
+        hs, ht = Hside / f * ff, Htopp / f * ff
+        Hp = g.H_plate(p["h"] * ff, p["G_bord"])
+        Gp = 2 * Gl          # lag 1 -> plate (halvt lag)
+        nst = max(1, int(round(sek / DT)))
+        dt = sek / nst
+        C = [p["C_plate"]] + [Cl] * n
+        for _ in range(nst):
+            a, b, c, d = [0.0] * (n + 1), [0.0] * (n + 1), [0.0] * (n + 1), [0.0] * (n + 1)
+            for i in range(n + 1):
+                gl = Gp if i == 1 else (Gl if i > 1 else 0.0)
+                gu = (Gp if i == 0 else Gl) if i < n else 0.0
+                tap = Hp if i == 0 else hs + (ht if i == n else 0.0)
+                a[i], c[i] = -gl, -gu
+                b[i] = C[i] / dt + gl + gu + tap
+                d[i] = C[i] / dt * T[i] + tap * T_OMG + (Q if i == n else 0.0)
+            for i in range(1, n + 1):
+                m = a[i] / b[i - 1]
+                b[i] -= m * c[i - 1]
+                d[i] -= m * d[i - 1]
+            T = T[:]
+            T[n] = d[n] / b[n]
+            for i in range(n - 1, -1, -1):
+                T[i] = (d[i] - c[i] * T[i + 1]) / b[i]
+        return T
+
+    def sveis(T, n):
+        l = data.get(n)
+        E = l["E"] if l else E_med
+        t = l["buetid"] if l else t_med
+        return stegn(T + [T_OMG], t, p["eta"] * E / t, True)
+
+    def kjor(pauser):
+        T = [lag[0]["T_start"]]
+        topp = {}
+        for n in range(1, antall + 1):
+            if n > 1:
+                T = stegn(T, pauser[n], 0.0, False)
+            start = T[-1] if n > 1 else T[0]
+            T = sveis(T, n)
+            topp[n] = (start if kriterium == "start" else T[-1], T[0])
+        return topp, T
+
+    def maal_verdi(T, n, ps):
+        T2 = stegn(T, ps, 0.0, False)
+        return T2[-1] if kriterium == "start" else sveis(T2, n)[-1]
+
+    # maal: topp ved start av ref_lag med fast pause (ref_pause, ellers faktisk median pause lag 3-6)
+    if ref_pause is None:
+        ps = [(l["bue"][0] - lag[i - 1]["bue"][1]).total_seconds() for i, l in enumerate(lag) if 3 <= l["nr"] <= 6]
+        ref_pause = med(ps)
+    topp, _ = kjor({n: ref_pause for n in range(2, antall + 1)})
+    T_maal = med([topp[n][0] for n in ref_lag])
+
+    T = [lag[0]["T_start"]]
+    ut = []
+    for n in range(1, antall + 1):
+        if n > 1:
+            lo, hi = 0.0, 1800.0
+            if maal_verdi(T, n, hi) > T_maal:
+                ps = hi
+            else:
+                for _ in range(30):
+                    mid = (lo + hi) / 2
+                    if maal_verdi(T, n, mid) > T_maal:
+                        lo = mid
+                    else:
+                        hi = mid
+                ps = hi
+            T = stegn(T, ps, 0.0, False)
+            ut.append(dict(lag=n, pause=ps, topp=T[-1], plate=T[0]))
+        T = sveis(T, n)
+    return T_maal, ref_pause, ut
+
+
 def main(mappe):
     lag = [l for l in les_lag(mappe) if l["T_start"] is not None]
     if len(lag) < 4 or lag[0]["nr"] != 1:
@@ -297,6 +388,26 @@ def main(mappe):
                           Vegg_C=r(a["Tw"], 0)))
     print("\nListe til generatoren (uten vifte), pause foer lag 2, 3, ...:")
     print("  [" + ", ".join(f"{x['Pause_uten_vifte_s']:g}" for x in rader) + "]")
+
+    T_topp, refp, tp = topp_pauser(lag, p, g, False, ANTALL_LAG_PLAN)
+    print(f"\nTopp-styrt (en node per lag, uten vifte): maal topp ved LAGSTART = {T_topp:.0f} C "
+          f"(som lag 3-5 med {refp:.0f} s pause)")
+    print(" Lag | pause (s) | modell topp | plate/c-snitt ved start")
+    for x in tp:
+        print(f" {x['lag']:>3} | {x['pause']:>9.0f} | {x['topp']:>11.0f} | {x['plate']:>8.0f}")
+    print("  Liste: [" + ", ".join(f"{x['pause']:.0f}" for x in tp) + "]")
+    T_s, _, ts = topp_pauser(lag, p, g, False, ANTALL_LAG_PLAN, kriterium="slutt")
+    print(f"\nTopp-styrt, lik topp ved SLUTTEN av laget (smeltebad), uten vifte:")
+    print(" Lag | pause (s) | plate/c-snitt ved start")
+    for x in ts:
+        print(f" {x['lag']:>3} | {x['pause']:>9.0f} | {x['plate']:>8.0f}")
+    print("  Liste: [" + ", ".join(f"{x['pause']:.0f}" for x in ts) + "]")
+    for rad, x in zip(rader, ts):
+        rad["Pause_smeltebad_s"] = r(x["pause"], 0)
+        rad["Plate_C_smeltebad"] = r(x["plate"], 0)
+    for rad, x in zip(rader, tp):
+        rad["Pause_toppstyrt_s"] = r(x["pause"], 0)
+        rad["Plate_C_toppstyrt"] = r(x["plate"], 0)
 
     RAPPORT.mkdir(parents=True, exist_ok=True)
     slug = "_".join(Path(mappe).parts)
