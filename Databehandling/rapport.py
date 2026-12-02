@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 from statistics import pstdev
 
-from felles import ANALYSE, BEHANDLET, RAPPORT, les_behandlet, les_temperatur, med, rund as r, tall, test_og_lag
+from felles import ANALYSE, BEHANDLET, RAPPORT, les_behandlet, les_temperatur, med, rund as r, tall, test_og_lag, tid
 
 # ======================== ENDRBARE VERDIER ========================
 LAG_GRAFER = True
@@ -27,12 +27,28 @@ EFTER_BUE_S = 30.0          # temperaturtoppen kommer noen sekunder ETTER at bue
 # Hvor sitter termoelementene? Navnet vises i figurene. Ukjente kanaler heter bare "c<n>".
 KANALNAVN = {
     "c1": "c1 substrat (midt paa plata)",
-    # "c2": "c2 enden av streken",
-    # "c3": "c3 ved U-en",
+    "c2": "c2 plateside y=-78 (topphatt)",
+    "c3": "c3 plateside y=68 (bunnhatt)",
 }
+# Oppsett per test med kjent termopar-plassering (generatorens koordinater, mm).
+#   pos:       {kanal: (x, y, dz)}  dz = hoyde i forhold til start-z paa lag 1
+#   gen_start: (X_START, Y_START) i generatoren. Brukes til aa regne generator -> robotlogg
+#              ut fra foerste buepunkt paa lag 1 (maa vaere lag 1 i filene).
+#   vifte_fra: foerste lag der viften gikk i pausen FOER laget (None = aldri)
+TERMOPAR_OPPSETT = {
+    "D1_B1_F5": dict(
+        pos={"c1": (-6.8, -4.0, -1.5), "c2": (-26.0, -78.0, -1.5), "c3": (-26.0, 68.0, -1.5)},
+        gen_start=(-75.0, -64.0),
+        vifte_fra=6,
+    ),
+}
+SNITT_KANALER = ["c1", "c2", "c3"]   # brukes til gjennomsnittlig plate-temperatur ved lagstart
+MAKS_PAUSE_S = 1800.0               # lengre mellomrom mellom to lag regnes ikke som en pause
 # ================================================================
 
-TEMP_KOLONNER = [f"{p}_c{k}" for k in range(1, 9) for p in ("Temp_start_C", "Temp_maks_C")]
+TEMP_KOLONNER = [f"{p}_c{k}" for k in range(1, 9)
+                 for p in ("Temp_start_C", "Temp_maks_C", "Temp_slutt_C", "Avstand_min_mm")]
+TERMOPAR_KOLONNER = ["Pause_for_s", "Vifte_i_pause", "Temp_start_snitt_C"]
 ALLE_KOLONNER = [
     "Test", "Lag", "Mappe", "Fil", "Sveis", "Testtype", "Beskrivelse",
     "Strom_innstilt_A", "Hastighet_innstilt_mm_s", "Trad_mm",
@@ -43,13 +59,14 @@ ALLE_KOLONNER = [
     "Hastighet_median_mm_s", "Hastighet_snitt_mm_s",
     "Varmetilforsel_kJ_mm", "Volum_mm3_mm",
     "Fartsreduksjon_hjorne_pct", "Dekning_pct", "Kilde",
-] + TEMP_KOLONNER
+] + TERMOPAR_KOLONNER + TEMP_KOLONNER
 TEST_KOLONNER = [
     "Test", "Mappe", "Antall_lag", "Testtype", "Beskrivelse",
     "Strom_A", "Spenning_V", "WFS_m_min", "Effekt_kW",
     "Hastighet_median_mm_s", "Varmetilforsel_kJ_mm", "Volum_mm3_mm",
     "Energi_kJ", "Fartsreduksjon_hjorne_pct",
-] + TEMP_KOLONNER
+] + ["Pause_for_s", "Temp_start_snitt_C"] + TEMP_KOLONNER
+VALGFRIE_KOLONNER = set(TEMP_KOLONNER) | set(TERMOPAR_KOLONNER) | {"Temp_start_snitt_C"}
 
 
 def sd(v):
@@ -76,6 +93,54 @@ def energiteller(arc):
     if len(kj) < 2:
         return None
     return sum(b - a for a, b in zip(kj, kj[1:]) if b >= a)
+
+
+def fil_tider(fil):
+    """(foerste, siste) tidsstempel i en behandlet lagfil. Brukes til pause mellom lag."""
+    fra = til = None
+    with fil.open(encoding="utf-8-sig", newline="") as fh:
+        for rad in csv.DictReader(fh):
+            t = tid(rad.get("time"))
+            if t is None:
+                continue
+            fra = t if fra is None or t < fra else fra
+            til = t if til is None or t > til else til
+    return fra, til
+
+
+def legg_til_termopar(grupper):
+    """Pause foer hvert lag og minste avstand bue-termopar per lag (3D, mm).
+
+    Avstanden krever at termoparets plassering er oppgitt i TERMOPAR_OPPSETT og at lag 1
+    er med: foerste buepunkt paa lag 1 tilsvarer (X_START, Y_START) i generatoren, og
+    generator-y/-x svarer til robotloggens -x/+y (stammen ligger langs logg-x, hattene langs logg-y).
+    """
+    for (mappe, test), rader in grupper.items():
+        rader.sort(key=lambda q: q["Lag"])
+        for forrige, rad in zip(rader, rader[1:]):
+            slutt, start = forrige["_fil_tider"][1], rad["_fil_tider"][0]
+            if slutt and start and rad["Lag"] == forrige["Lag"] + 1:
+                p = (start - slutt).total_seconds()
+                if 0 < p <= MAKS_PAUSE_S:
+                    rad["Pause_for_s"] = r(p, 0)
+        oppsett = TERMOPAR_OPPSETT.get(test)
+        if not oppsett:
+            continue
+        lag1 = next((q for q in rader if q["Lag"] == 1 and q.get("_bane")), None)
+        if lag1 is None:
+            print(f"  {test}: lag 1 mangler, hopper over avstand bue-termopar")
+            continue
+        # Startpunktet i loggen: foerste buepunkt ligger opptil ett sample (ca. 1,5 mm) etter selve
+        # starten, saa bruk det laveste y blant alle lag som starter paa topphatten (stoerste x).
+        x0 = max(p[0] for q in rader for p in q.get("_bane", []))
+        y0 = min(q["_bane"][0][1] for q in rader if q.get("_bane") and q["_bane"][0][0] > x0 - 1.0)
+        z0 = lag1["_bane"][0][2]
+        gx0, gy0 = oppsett["gen_start"]
+        for kanal, (gx, gy, dz) in oppsett["pos"].items():
+            mal = (x0 - (gy - gy0), y0 + (gx - gx0), z0 + dz)   # termopar i robotloggens koordinater
+            for rad in rader:
+                if rad.get("_bane"):
+                    rad[f"Avstand_min_mm_{kanal}"] = r(min(math.dist(p, mal) for p in rad["_bane"]), 1)
 
 
 def analyser(fil, hjorner):
@@ -156,6 +221,14 @@ def analyser(fil, hjorner):
             rad[f"Temp_maks_C_{kanal}"] = r(max(vindu), 1)
         kurver[kanal] = [((t - t0).total_seconds(), v) for t, v in serie
                          if -10 <= (t - t0).total_seconds() <= buetid + 60]
+        rad[f"Temp_slutt_C_{kanal}"] = r(serie[-1][1], 1)   # siste maaling i filen (ca. 6 s etter stopp)
+    start = [rad[f"Temp_start_C_{k}"] for k in SNITT_KANALER if rad.get(f"Temp_start_C_{k}") is not None]
+    rad["Temp_start_snitt_C"] = r(sum(start) / len(start), 1) if start else None
+    oppsett = TERMOPAR_OPPSETT.get(test)
+    if oppsett and oppsett.get("vifte_fra") is not None and lag is not None:
+        rad["Vifte_i_pause"] = 1 if lag >= oppsett["vifte_fra"] else 0
+    rad["_fil_tider"] = fil_tider(fil)
+    rad["_bane"] = [xyz(p) for p in seg]
     rad["_kurver"] = kurver
     rad["_buetid"] = buetid
     rad["_bue"] = (t0, t1)
@@ -192,7 +265,7 @@ def skriv_excel(alle, oversikt, sti):
         ws = wb.active if tittel == "Testoversikt" else wb.create_sheet(tittel)
         ws.title = tittel
         # temperaturkolonner tas bare med hvis noen filer har dem
-        kolonner = [k for k in kolonner if k not in TEMP_KOLONNER or any(x.get(k) is not None for x in rader)]
+        kolonner = [k for k in kolonner if k not in VALGFRIE_KOLONNER or any(x.get(k) is not None for x in rader)]
         ws.append(kolonner)
         for rad in rader:
             ws.append([rad.get(k) for k in kolonner])
@@ -330,6 +403,45 @@ def lag_figurer(grupper, oversikt):
         plt.close(fig)
 
 
+def termopar_figurer(grupper):
+    """Per test: oekning, avstand bue-termopar og pause per lag (bare tester med termopar-oppsett)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    for (mappe, test), rader in sorted(grupper.items()):
+        kanaler = sorted({k[-2:] for q in rader for k in q if k.startswith("Avstand_min_mm_") and q[k] is not None})
+        if not kanaler:
+            continue
+        rader = sorted(rader, key=lambda q: q["Lag"])
+        fig, (a1, a2, a3) = plt.subplots(1, 3, figsize=(15, 4))
+        for kanal in kanaler:
+            navn = KANALNAVN.get(kanal, kanal)
+            pts = [(q["Lag"], q[f"Temp_maks_C_{kanal}"] - q[f"Temp_start_C_{kanal}"]) for q in rader
+                   if q.get(f"Temp_maks_C_{kanal}") is not None and q.get(f"Temp_start_C_{kanal}") is not None]
+            if pts:
+                a1.plot(*zip(*pts), marker="o", linewidth=1.3, label=navn)
+            pts = [(q["Lag"], q[f"Avstand_min_mm_{kanal}"]) for q in rader if q.get(f"Avstand_min_mm_{kanal}") is not None]
+            if pts:
+                a2.plot(*zip(*pts), marker="o", linewidth=1.3, label=navn)
+        a1.set_title("Temperaturokning i laget (maks - start, C)", fontsize=10)
+        a2.set_title("Minste avstand bue-termopar (mm, 3D)", fontsize=10)
+        pause = [(q["Lag"], q["Pause_for_s"], q.get("Vifte_i_pause")) for q in rader if q.get("Pause_for_s") is not None]
+        if pause:
+            farger = ["tab:green" if v else "tab:gray" for _, _, v in pause]
+            a3.bar([p[0] for p in pause], [p[1] for p in pause], color=farger)
+            a3.set_title("Pause foer laget (s), gronn = vifte", fontsize=10)
+        for ax in (a1, a2, a3):
+            ax.set_xlabel("Lag")
+            ax.grid(alpha=0.25)
+            ax.set_xticks([q["Lag"] for q in rader])
+        a1.legend(fontsize=7)
+        fig.suptitle(f"{test}: termopar og pauser", fontsize=12)
+        fig.tight_layout()
+        slug = "_".join([p for p in Path(mappe).parts if p != "."] + [test])
+        fig.savefig(RAPPORT / f"{slug}_termopar.png", dpi=150)
+        plt.close(fig)
+
+
 def rapport(mappe=""):
     inn = BEHANDLET / mappe
     if not inn.is_dir():
@@ -350,6 +462,10 @@ def rapport(mappe=""):
         print("Ingen filer med bue funnet")
         return
     alle.sort(key=lambda q: (q["Mappe"], q["Test"], q["Lag"]))
+    grupper = {}
+    for rad in alle:
+        grupper.setdefault((rad["Mappe"], rad["Test"]), []).append(rad)
+    legg_til_termopar(grupper)
     grupper, oversikt = test_oversikt(alle)
     sti = RAPPORT / "Sveiserapport.xlsx"
     try:
@@ -359,4 +475,5 @@ def rapport(mappe=""):
         print("Kunne ikke skrive Sveiserapport.xlsx. Er den aapen i Excel?")
     if LAG_GRAFER:
         lag_figurer(grupper, oversikt)
+        termopar_figurer(grupper)
         print(f"Figurer lagret i: {RAPPORT.relative_to(BEHANDLET.parent)}")
