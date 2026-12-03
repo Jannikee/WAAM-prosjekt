@@ -42,6 +42,14 @@ TERMOPAR_OPPSETT = {
         vifte_fra=6,
     ),
 }
+# Kanaler som skal holdes utenfor fordi termoparet var daarlig festet, selv om verdiene
+# ser gyldige ut (f.eks. c2 i F7 viste ca. 50 C mens de andre viste 170 C).
+#   {test: {kanal: None}}            -> hele testen
+#   {test: {kanal: (fra_lag, til_lag)}} -> bare de lagene (til_lag = None: ut testen)
+# Verdier utenfor GYLDIG_TEMP_C i felles.py fjernes uansett automatisk.
+KANAL_FEIL = {
+    "D1_B1_F7": {"c2": None},
+}
 SNITT_KANALER = ["c1", "c2", "c3"]   # brukes til gjennomsnittlig plate-temperatur ved lagstart
 MAKS_PAUSE_S = 1800.0               # lengre mellomrom mellom to lag regnes ikke som en pause
 # ================================================================
@@ -93,6 +101,16 @@ def energiteller(arc):
     if len(kj) < 2:
         return None
     return sum(b - a for a, b in zip(kj, kj[1:]) if b >= a)
+
+
+def temperatur(fil, test, lag, vis=True):
+    """les_temperatur uten kanalene som er markert som feil i KANAL_FEIL."""
+    serie = les_temperatur(fil, vis=vis)
+    for kanal, lagene in KANAL_FEIL.get(test, {}).items():
+        if kanal in serie and (lagene is None or lag is None or
+                               (lagene[0] <= lag and (lagene[1] is None or lag <= lagene[1]))):
+            del serie[kanal]
+    return serie
 
 
 def fil_tider(fil):
@@ -210,7 +228,8 @@ def analyser(fil, hjorner):
         "Dekning_pct": r(dekning, 0), "Kilde": kilde,
     }
     kurver = {}
-    for kanal, serie in les_temperatur(fil).items():
+    temp = temperatur(fil, test, lag)
+    for kanal, serie in temp.items():
         tider = [q[0] for q in serie]
         # T_start = naermeste maaling til buestart; T_maks = hoyeste verdi fra buestart til EFTER_BUE_S etter bue
         T_start = min(serie, key=lambda q: abs((q[0] - t0).total_seconds()))
@@ -232,7 +251,7 @@ def analyser(fil, hjorner):
     rad["_kurver"] = kurver
     rad["_buetid"] = buetid
     rad["_bue"] = (t0, t1)
-    rad["_serie"] = les_temperatur(fil)
+    rad["_serie"] = temp
     print(f"  {fil.name}: {rad['Strom_A']} A, {rad['Spenning_V']} V, WFS {rad['WFS_m_min']}, "
           f"{rad['Effekt_kW']} kW, {rad['Varmetilforsel_kJ_mm']} kJ/mm, dekning {rad['Dekning_pct']:g} %")
     if dekning < 80:

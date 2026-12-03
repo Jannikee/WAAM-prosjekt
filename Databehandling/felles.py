@@ -192,11 +192,16 @@ def les_behandlet(fil):
     return meta, S, W
 
 
-def les_temperatur(fil):
+GYLDIG_TEMP_C = (0.0, 800.0)   # verdier utenfor = termopar som har losnet (loggeren viser da f.eks. -3500)
+
+
+def les_temperatur(fil, vis=True):
     """Temperaturkanalene c1..c8 fra en behandlet lagfil.
 
     Returnerer {"c1": [(t, grader), ...], ...} sortert paa tid. Kanaler uten
     verdier tas ikke med. Loggeren skriver ca. 1 verdi per sekund.
+    En kanal med minst en verdi utenfor GYLDIG_TEMP_C forkastes for hele filen
+    (laget): naar termoparet har losnet er ogsaa verdiene rett for usikre.
     """
     ut = {}
     with fil.open(encoding="utf-8-sig", newline="") as fh:
@@ -208,6 +213,14 @@ def les_temperatur(fil):
                 v = tall(rad.get(f"c{k}"))
                 if v is not None:
                     ut.setdefault(f"c{k}", []).append((t, v))
+    lo, hi = GYLDIG_TEMP_C
+    for kanal in list(ut):
+        feil = sum(1 for _, v in ut[kanal] if not lo <= v <= hi)
+        if feil:
+            if vis:
+                print(f"    {fil.name}: {kanal} har {feil} verdier utenfor {lo:g}-{hi:g} C "
+                      f"(losnet termopar?), kanalen tas ikke med for dette laget")
+            del ut[kanal]
     for serie in ut.values():
         serie.sort(key=lambda q: q[0])
     return ut
