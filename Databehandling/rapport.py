@@ -35,13 +35,34 @@ KANALNAVN = {
 #   gen_start: (X_START, Y_START) i generatoren. Brukes til aa regne generator -> robotlogg
 #              ut fra foerste buepunkt paa lag 1 (maa vaere lag 1 i filene).
 #   vifte_fra: foerste lag der viften gikk i pausen FOER laget (None = aldri)
+# STANDARD gjelder alle tester som starter med et av STANDARD_FOR-prefiksene (samme plassering,
+# kan variere noen mm). I TERMOPAR_OPPSETT overstyres bare det som var annerledes for en test.
+TERMOPAR_STANDARD = dict(
+    pos={"c1": (-6.8, -4.0, -1.5), "c2": (-26.0, -78.0, -1.5), "c3": (-26.0, 68.0, -1.5)},
+    gen_start=(-75.0, -64.0),
+    vifte_fra=2,          # vifte etter hvert lag (generatoren slaar den paa etter lag 1)
+)
+STANDARD_FOR = ("D1_B1",)
+STANDARD_FRA_DATO = (12, 2)   # (maaned, dag): eldre mapper (f.eks. 11/30 D1_B1_F2) hadde annet oppsett
 TERMOPAR_OPPSETT = {
-    "D1_B1_F5": dict(
-        pos={"c1": (-6.8, -4.0, -1.5), "c2": (-26.0, -78.0, -1.5), "c3": (-26.0, 68.0, -1.5)},
-        gen_start=(-75.0, -64.0),
-        vifte_fra=6,
-    ),
+    "D1_B1_F5": dict(vifte_fra=6),   # viften ble slaatt paa mellom lag 5 og 6
 }
+
+
+def _dato(mappe):
+    deler = [d for d in Path(mappe or "").parts if d.isdigit()]
+    return (int(deler[0]), int(deler[1])) if len(deler) >= 2 else None
+
+
+def oppsett_for(test, mappe=None):
+    """Termopar-oppsett for en test: standard + eventuelle avvik, None hvis ukjent.
+    Standarden brukes bare for mapper fra og med STANDARD_FRA_DATO."""
+    if not test:
+        return None
+    dato = _dato(mappe)
+    if test.startswith(STANDARD_FOR) and (dato is None or dato >= STANDARD_FRA_DATO):
+        return {**TERMOPAR_STANDARD, **TERMOPAR_OPPSETT.get(test, {})}
+    return TERMOPAR_OPPSETT.get(test)
 # Kanaler som skal holdes utenfor fordi termoparet var daarlig festet, selv om verdiene
 # ser gyldige ut (f.eks. c2 i F7 viste ca. 50 C mens de andre viste 170 C).
 #   {test: {kanal: None}}            -> hele testen
@@ -141,7 +162,7 @@ def legg_til_termopar(grupper):
                 p = (start - slutt).total_seconds()
                 if 0 < p <= MAKS_PAUSE_S:
                     rad["Pause_for_s"] = r(p, 0)
-        oppsett = TERMOPAR_OPPSETT.get(test)
+        oppsett = oppsett_for(test, mappe)
         if not oppsett:
             continue
         lag1 = next((q for q in rader if q["Lag"] == 1 and q.get("_bane")), None)
@@ -243,7 +264,7 @@ def analyser(fil, hjorner):
         rad[f"Temp_slutt_C_{kanal}"] = r(serie[-1][1], 1)   # siste maaling i filen (ca. 6 s etter stopp)
     start = [rad[f"Temp_start_C_{k}"] for k in SNITT_KANALER if rad.get(f"Temp_start_C_{k}") is not None]
     rad["Temp_start_snitt_C"] = r(sum(start) / len(start), 1) if start else None
-    oppsett = TERMOPAR_OPPSETT.get(test)
+    oppsett = oppsett_for(test, rad["Mappe"])
     if oppsett and oppsett.get("vifte_fra") is not None and lag is not None:
         rad["Vifte_i_pause"] = 1 if lag >= oppsett["vifte_fra"] else 0
     rad["_fil_tider"] = fil_tider(fil)

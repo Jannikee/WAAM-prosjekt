@@ -39,7 +39,6 @@ T_OMG = 20.0               # romtemperatur (C)
 K_ALU = 160.0              # W/mK, 4043/6082
 CP_ALU = 950.0             # J/kgK ved 150-250 C
 RHO_ALU = 2680.0           # kg/m3
-VIFTE_FRA = {"D1_B1_F5": 6}  # forste lag der viften gikk i pausen FOER laget
 KANALER = ["c1", "c2", "c3"]
 VEKT_TIDLIGE = 3.0         # vekt for lag 2-5 (uten vifte, liten vegg)
 VEKT_SLUTT = 0.3           # vekt for maaling etter laget (paavirket av lokal varme)
@@ -353,7 +352,8 @@ def main(mappe):
         print("Trenger lag 1 og minst 4 lag med temperatur.")
         return
     test = lag[0]["test"]
-    vifte_fra = VIFTE_FRA.get(test)
+    oppsett = rp.oppsett_for(test, mappe)
+    vifte_fra = oppsett.get("vifte_fra") if oppsett else None   # fra TERMOPAR_OPPSETT i rapport.py
     g = Geometri(lag)
     print(f"\n{test}: {len(lag)} lag, avsatt {g.m_lag * 1000:.1f} g/lag, fotavtrykk {g.A_fot * 1e6:.0f} mm2, "
           f"vifte fra lag {vifte_fra}")
