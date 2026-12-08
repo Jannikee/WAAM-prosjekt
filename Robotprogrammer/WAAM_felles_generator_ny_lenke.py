@@ -9,11 +9,20 @@ T er ETT sammenhengende spor:
  toppen til midten -> L ned -> U i bunnen -> L opp -> venstre
  og stopp like under startpunktet, UTEN avsluttende U-kobling.
 
-I (dobbel T, hatt oppe og nede) er også ETT sammenhengende spor:
- start venstre øverst -> hele toppen -> U til høyre -> tilbake til
- stammen -> ned stammens høyre side -> ut til høyre i bunnhatten ->
- U til høyre -> hele bunnen mot venstre -> U til venstre -> inn mot
- stammen -> opp stammens venstre side -> venstre og stopp like under start.
+I (dobbel T, hatt oppe og nede), I_DELT = True: TO sveiser per lag.
+ Start og stopp ligger alltid ytterst på hattene, aldri midt i veggen.
+ Del A: øverst til venstre (ytre spor) -> hele toppen -> U til høyre ->
+        inn til stammen -> ned stammens høyre side -> ut og STOPP nederst
+        til høyre (indre spor).
+ Del B: START nederst til høyre (ytre spor) -> hele bunnen -> U til
+        venstre -> inn til stammen -> opp stammens venstre side -> ut og
+        STOPP øverst til venstre (indre spor).
+ Del B er del A rotert 180 grader, så halvdelene er like lange.
+ VEKSLENDE snur kjøreretningen annethvert lag, og I_BYTT_DIAGONAL speiler
+ banen annethvert lagpar, slik at start/stopp og U-svinger bytter hjørne:
+   lag 1: normal, lag 2: snudd, lag 3: speilet, lag 4: speilet + snudd, ...
+ Vifte/PAUSE kommer etter del B (slutten av laget), ikke mellom A og B.
+ I_DELT = False gir det gamle sammenhengende sporet.
 
 U-svingen er en halvsirkel (R = d/2). Siste MOVL ligger 5 mm før
 halvsirkelen, deretter tre MOVC-punkter på sirkelen:
@@ -37,7 +46,7 @@ from pathlib import Path
 # ============================================================
 # ENDRBARE PARAMETERE  (beholdt fra de tidligere generatorene)
 # ============================================================
-JOBBNAVN = "ITEST"              # Maks 8 ASCII bokstaver/tall
+JOBBNAVN = "HTEST"               # Maks 8 ASCII bokstaver/tall
 FORM = "I"                     # "RETT", "L", "U", "T" eller "I"
 
 LAG_JBI = True              # False = kun XY-forhåndsvisning
@@ -49,8 +58,8 @@ LAG_OVERSIKT = True             # Lagrer oversikt (type, parametere, dato) i map
 # Basisgeometri og lag
 LENGDE = 100.0                 # RETT: hel lengde; L: total; U: per arm
 ANTALL_LAG = 16
-LAGHOYDE = 1.7
-X_START, Y_START, Z_START = -75.0, -64.0, 82
+LAGHOYDE = 1.8
+X_START, Y_START, Z_START = -75.0, -66.0, 82
 VEKSLENDE = True
 FLERE_PUNKTER = True
 PUNKTAVSTAND = 5.0
@@ -86,6 +95,14 @@ T_SLUTT_X_OFFSET = 0.0        # 0 = slutt rett under start (ikke koblet sammen)
 # T_STAMME_LENGDE = avstand mellom innsiden av topphatten og innsiden av bunnhatten.
 I_BUNNLENGDE = None          # None = samme som T_TOPPLENGDE; bunnhatten sentreres under stammen
 
+# I delt i to for jevnere varme: to sveiser per lag, start/stopp på ytterkantene
+I_DELT = False                # True = to halvdeler per lag; False = ett sammenhengende spor (som F6/F7)
+I_BYTT_DIAGONAL = False        # True = speil banen annethvert lagpar (start/stopp bytter hjørner)
+I_U_INNTRUKKET = False         # True = U-svingene trekkes inn R = d/2, så hattene blir like lange
+                              #        i begge ender (åpen ende og U-ende). Gjelder bare I_DELT.
+WAITTIME_MELLOM = 0           # s pause mellom del A og del B i samme lag (0 = ingen TIMER)
+FRIGANG_MM = 10.0             # mm løft over laget når roboten flytter langt uten bue
+
 # Sveiseprosess og robot
 PROGRAM = "ARGF2"             # sveiseprogram for lag 2 og oppover
 PROGRAM_LAG1 = "ARGF1"        # sveiseprogram for lag 1 (160 A). None = samme som PROGRAM
@@ -99,16 +116,37 @@ VIFTE_UTGANG = 9              # OT#(n) som styrer viften
 VENT_TEMP = False             # True = vent paa IN#(VENT_IN_NR)=ON etter hvert lag (ikke etter siste)
 WAITVIFTE = 15                 # sekunder å vente etter vifte
 VENT_IN_NR = 17                 # IN#(n) som er ON naar roboten kan fortsette (nivaasignal)
-# Pause mellom lag (fra buen slukker til neste buestart), fra varmemodell.py:
-#   pause(n) = PAUSE_START + PAUSE_PER_LAG * (n - 3)  for lag n >= 3. Etter lag 1 alltid manuell PAUSE.
-PAUSE_MODUS = "formel"        # "manuell" = PAUSE etter hvert lag, "formel" = TIMER per lag
-PAUSE_START = 104.0           # s, pause foer lag 3
-PAUSE_PER_LAG = 2.0           # s ekstra per lag (ca. 1 s per mm hoyde)
+# Pause mellom lag (fra buen slukker til neste buestart). Etter lag 1 alltid manuell PAUSE.
+#   pause(n) = PAUSE_START + PAUSE_PER_LAG * (n - 3)                     for 3 <= n <= PAUSE_KNEKK_LAG
+#            + (PAUSE_PER_LAG_ETTER - PAUSE_PER_LAG) * (n - PAUSE_KNEKK_LAG)  for n > PAUSE_KNEKK_LAG
+# Lag 3-8 som F7 (c1 ca. 178 C). Etter knekken oeker pausen raskere, slik at plata synker
+# ca. 3 C per lag og toppen (ifoelge Fourier-anslaget) holder seg omtrent lik.
+PAUSE_MODUS = "formel"         # "manuell" = PAUSE etter hvert lag, "formel" = TIMER per lag
+PAUSE_ETTER_LAG1 = 108.0      # s, fast pause foer lag 2 (formel-modus). None = manuell PAUSE (vent til c1 < 150 C)
+PAUSE_START = 108.0           # s, pause foer lag 3 (konstant: PAUSE_PER_LAG = 0)
+PAUSE_PER_LAG = 0.0           # s ekstra per lag fram til knekken (0 = konstant)
+PAUSE_KNEKK_LAG = None        # siste lag med PAUSE_PER_LAG. None = ingen knekk (rett linje, som F7)
+PAUSE_PER_LAG_ETTER = 8.5     # s ekstra per lag etter knekken
+PAUSE_ETTER_LAG = []         # lag (1-basert) som faar manuell PAUSE i stedet for TIMER, f.eks.
+                              # [3, 5, 7] for aa gaa inn og feste termopar. Lag 1 har alltid PAUSE.
+                              # Trykk start (pause(n) - 15) s etter at buen slukket, saa blir
+                              # pausen like lang som formelen (se oversiktsfila).
+TREKK_FRA_FLYTT = False        # True = lengre flytt mellom lag (bytte av hjoerne) trekkes fra
+                              #        TIMER, saa tiden fra buestart til buestart blir som formelen
 
 
 def pause_for(n):
-    """Hele pausen (s) foer lag n (1-basert) etter formelen."""
-    return PAUSE_START + PAUSE_PER_LAG * (n - 3)
+    """Hele pausen (s) foer lag n (1-basert) etter formelen (med eventuell knekk)."""
+    p = PAUSE_START + PAUSE_PER_LAG * (n - 3)
+    if PAUSE_KNEKK_LAG is not None and n > PAUSE_KNEKK_LAG:
+        p += (PAUSE_PER_LAG_ETTER - PAUSE_PER_LAG) * (n - PAUSE_KNEKK_LAG)
+    return p
+
+
+def trykk_start_etter(n, vifte):
+    """Sekunder fra buestopp til start trykkes paa en manuell PAUSE foer lag n, slik at
+    hele pausen blir pause_for(n) (samme faste tider rundt viften som TIMER-lagene)."""
+    return max(pause_for(n) - (WAITVIFTE if vifte else 0), 0.0)
 
 
 def timer_for(n, vifte):
@@ -174,6 +212,12 @@ def avstand(a: XY, b: XY) -> float:
 
 def linje(a: XY, b: XY) -> Segment:
     return Segment("linje", a, b)
+
+
+def speil(seg: Segment, xm: float) -> Segment:
+    """Speiler et segment om den loddrette linjen x = xm."""
+    m = lambda q: (2 * xm - q[0], q[1])
+    return Segment(seg.typ, m(seg.fra), m(seg.til), tuple(m(q) for q in seg.sving))
 
 
 def u_sving(a: XY, b: XY, ut: XY) -> Segment:
@@ -271,7 +315,13 @@ def senteravstand() -> float:
 # GEOMETRI: de samme bevegelsesprinsippene som gammel L og U
 # ============================================================
 
-def generer_segmenter():
+def stamme_senter_x():
+    return T_STAMME_SENTER_X if T_STAMME_SENTER_X is not None else X_START + T_TOPPLENGDE / 2
+
+
+def generer_deler():
+    """Banen for ett lag som liste av deler (hver del = én sveis, ARCON -> ARCOF).
+    Alle former gir én del, unntatt I med I_DELT = True som gir to (A og B)."""
     x, y = X_START, Y_START
     d = senteravstand()
     if FORM == "RETT":
@@ -296,6 +346,25 @@ def generer_segmenter():
         yu = y + d                                 # topphattens nedre spor
         yb = yu + T_STAMME_LENGDE                  # bunnhattens øvre spor
         yb2 = yb + d                               # bunnhattens nedre spor
+        if I_DELT:
+            xro, xb1o = xr, xb1                    # åpne ender (uten U)
+            if I_U_INNTRUKKET:
+                xr, xb0 = xr - d2, xb0 + d2        # buens ytterkant = hattens ende
+            del_a = [
+                linje((x, y), (xr, y)),                        # Hele toppen
+                u_sving((xr, y), (xr, yu), ut=(1, 0)),         # U til høyre, oppe
+                linje((xr, yu), (xh, yu)),                     # Inn mot stammen
+                linje((xh, yu), (xh, yb)),                     # Ned stammens høyre side
+                linje((xh, yb), (xb1o, yb)),                   # Ut og stopp nede til høyre
+            ]
+            del_b = [
+                linje((xb1o, yb2), (xb0, yb2)),                # Hele bunnen mot venstre
+                u_sving((xb0, yb2), (xb0, yb), ut=(-1, 0)),    # U til venstre, nede
+                linje((xb0, yb), (xl, yb)),                    # Inn mot stammen
+                linje((xl, yb), (xl, yu)),                     # Opp stammens venstre side
+                linje((xl, yu), (x + T_SLUTT_X_OFFSET, yu)),   # Ut og stopp oppe til venstre
+            ]
+            return [del_a, del_b]
         s = [
             linje((x, y), (xr, y)),                        # Hele toppen
             u_sving((xr, y), (xr, yu), ut=(1, 0)),         # U til høyre, oppe
@@ -331,7 +400,32 @@ def generer_segmenter():
     """ for i, (a, b) in enumerate(zip(s, s[1:])):
         if avstand(a.til, b.fra) > 0.00001:
             raise ValueError(f"Brutt bane mellom segment {i+1} og {i+2}.") """
-    return s
+    return [s]
+
+
+def er_delt():
+    return FORM == "I" and I_DELT
+
+
+def lagvariant(lag):
+    """(speilet, snudd) for et lag (0-basert)."""
+    speilet = er_delt() and I_BYTT_DIAGONAL and (lag // 2) % 2 == 1
+    snudd = VEKSLENDE and lag % 2 == 1
+    return speilet, snudd
+
+
+def deler_for_lag(deler, lag):
+    """Lagets deler etter speiling (bytte diagonal) og snuing (VEKSLENDE)."""
+    speilet, snudd = lagvariant(lag)
+    if speilet:
+        xm = stamme_senter_x()
+        if abs(xm - (X_START + T_TOPPLENGDE / 2)) > 1e-6:
+            raise ValueError("I_BYTT_DIAGONAL krever at stammen står midt på toppen "
+                             "(T_STAMME_SENTER_X = None).")
+        deler = [[speil(seg, xm) for seg in d] for d in deler]
+    if snudd:
+        deler = [snu_segmenter(d) for d in reversed(deler)]
+    return deler
 
 
 def snu_segmenter(segmenter):
@@ -527,22 +621,71 @@ def brennervinkler(segmenter, side_fortegn=1):
 # XY-FORHÅNDSVISNING (ingen JBI)
 # ============================================================
 
-def vis_forhandsvisning(segmenter, filbane=None):
+DELFARGER = ("royalblue", "seagreen")
+
+
+def vis_forhandsvisning(deler, filbane=None):
     import matplotlib.pyplot as plt
 
-    fig, ax = plt.subplots(figsize=(12, 6.5))
+    if er_delt():
+        # De fire lagvariantene (normal, snudd, speilet, speilet + snudd)
+        n = min(4, ANTALL_LAG)
+        fig, axs = plt.subplots(1, n, figsize=(5.2 * n, 7), squeeze=False)
+        for lag in range(n):
+            speilet, snudd = lagvariant(lag)
+            navn = " + ".join(t for t, f in (("speilet", speilet), ("snudd", snudd)) if f) or "normal"
+            tegn_lag(axs[0][lag], deler_for_lag(deler, lag), f"Lag {lag + 1} ({navn})")
+        fig.suptitle(f"{JOBBNAVN}: I delt i to (1. sveis blå, 2. sveis grønn), mønsteret gjentas hvert 4. lag")
+    else:
+        fig, ax = plt.subplots(figsize=(12, 6.5))
+        tegn_lag(ax, deler, f"{JOBBNAVN}: {FORM} – åpen sveisebane (lag 1)")
+    fig.tight_layout()
+    if filbane is not None:
+        filbane.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(filbane, dpi=150)
+        print(f"Forhåndsvisning: {filbane}")
+    if VIS_BANE:
+        plt.show()
+    plt.close(fig)
+
+
+def tegn_lag(ax, deler, tittel):
+    for nr, segmenter in enumerate(deler):
+        farge = DELFARGER[nr % len(DELFARGER)]
+        tegn_segmenter(ax, segmenter, farge)
+        start, slutt = segmenter[0].fra, segmenter[-1].til
+        merke = str(nr + 1) if len(deler) > 1 else ""
+        ax.scatter([start[0]], [start[1]], color="green", s=60, zorder=6,
+                   label="Start" if nr == 0 else None)
+        ax.scatter([slutt[0]], [slutt[1]], color="crimson", s=60, zorder=6,
+                   label="Stopp" if nr == 0 else None)
+        # Y-aksen er invertert: positiv offset = opp på bildet
+        ax.annotate(f"Start {merke}".strip(), start, xytext=(8, 8),
+                    textcoords="offset points", ha="left", color=farge, fontsize=9)
+        ax.annotate(f"Stopp {merke}".strip(), slutt, xytext=(8, -14),
+                    textcoords="offset points", ha="left", color=farge, fontsize=9)
+    ax.set_title(tittel)
+    ax.set_xlabel("X (mm), USER")
+    ax.set_ylabel("Y (mm), USER")
+    ax.set_aspect("equal", adjustable="datalim")
+    ax.invert_yaxis()  # stammen peker nedover på bildet
+    ax.grid(alpha=.2)
+    ax.legend(loc="best", fontsize=8)
+
+
+def tegn_segmenter(ax, segmenter, farge="royalblue"):
     for indeks, seg in enumerate(segmenter):
         if seg.typ == "linje":
             px = [seg.fra[0], seg.til[0]]
             py = [seg.fra[1], seg.til[1]]
-            ax.plot(px, py, color="royalblue", lw=2.7)
+            ax.plot(px, py, color=farge, lw=2.7)
             # Retningspil på midten
             x1 = seg.fra[0] + .44 * (seg.til[0] - seg.fra[0])
             y1 = seg.fra[1] + .44 * (seg.til[1] - seg.fra[1])
             x2 = seg.fra[0] + .57 * (seg.til[0] - seg.fra[0])
             y2 = seg.fra[1] + .57 * (seg.til[1] - seg.fra[1])
             ax.annotate("", xy=(x2, y2), xytext=(x1, y1),
-                        arrowprops=dict(arrowstyle="-|>", lw=1.7, color="royalblue"))
+                        arrowprops=dict(arrowstyle="-|>", lw=1.7, color=farge))
         else:
             # Svingen: halvsirkel gjennom MOVC start, topp, slutt.
             pts, _ = u_bane(seg)
@@ -563,34 +706,12 @@ def vis_forhandsvisning(segmenter, filbane=None):
         ax.plot([], [], color="crimson",
                 label=f"Buens retning (side {SIDEVINKEL:g}°, kjøre {KJOREVINKEL:g}°)")
 
-    start, slutt = segmenter[0].fra, segmenter[-1].til
-    ax.scatter([start[0]], [start[1]], color="green", s=65, zorder=6, label="Start")
-    ax.scatter([slutt[0]], [slutt[1]], color="crimson", s=65, zorder=6, label="Slutt")
-    # Y-aksen er invertert: positiv offset = opp på bildet (mot start øverst)
-    ax.annotate("Start", start, xytext=(8, 8), textcoords="offset points", ha="left")
-    ax.annotate("Slutt", slutt, xytext=(8, -14), textcoords="offset points", ha="left")
-    ax.set_title(f"{JOBBNAVN}: {FORM} – åpen sveisebane (lag 1)")
-    ax.set_xlabel("X (mm), USER")
-    ax.set_ylabel("Y (mm), USER")
-    ax.set_aspect("equal", adjustable="datalim")
-    ax.invert_yaxis()  # T-stammen peker nedover på bildet
-    ax.grid(alpha=.2)
-    ax.legend(loc="best")
-    fig.tight_layout()
-    if filbane is not None:
-        filbane.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(filbane, dpi=180)
-        print(f"Forhåndsvisning: {filbane}")
-    if VIS_BANE:
-        plt.show()
-    plt.close(fig)
-
 
 # ============================================================
 # JBI FRA EKSISTERENDE KODE: kjøres bare hvis LAG_JBI=True
 # ============================================================
 
-def skriv_jbi(segmenter):
+def skriv_jbi(deler):
     punkter = []
     instruksjoner = ["NOP"]
 
@@ -617,6 +738,47 @@ def skriv_jbi(segmenter):
         if not TEST_UTEN_SVEIS:
             instruksjoner.extend([makro_for(lag), "ARCON"])
 
+    def bue_av_mellom():
+        """ARCOF mellom del A og del B i samme lag: ingen vifte eller PAUSE."""
+        if TEST_UTEN_SVEIS:
+            return
+        instruksjoner.append("ARCOF")
+        if WAITTIME_MELLOM > 0:
+            instruksjoner.append(f"TIMER T={WAITTIME_MELLOM}")
+
+    def flyttelengde(fra_xy, til_xy, z, z_forrige):
+        """mm roboten flytter uten bue mellom to sveiser (samme regel som flytt_uten_bue)."""
+        if not VEKSLENDE and not er_delt():
+            return (STARTPOS[2] - z_forrige) + avstand(fra_xy, til_xy) + (STARTPOS[2] - z)
+        if avstand(fra_xy, til_xy) > 2 * senteravstand() + 1e-6:
+            zh = max(z, z_forrige) + FRIGANG_MM
+            return (zh - z_forrige) + avstand(fra_xy, til_xy) + (zh - z)
+        return hypot(avstand(fra_xy, til_xy), z - z_forrige)
+
+    def ekstra_flyttetid(lag):
+        """s ekstra flytting fra slutten av lag (0-basert) til start av neste lag,
+        utover det vanlige loeftet paa en laghoyde."""
+        if not TREKK_FRA_FLYTT or lag + 1 >= ANTALL_LAG:
+            return 0.0
+        slutt = deler_for_lag(deler, lag)[-1][-1].til
+        start = deler_for_lag(deler, lag + 1)[0][0].fra
+        z = Z_START + lag * LAGHOYDE
+        mm = flyttelengde(slutt, start, z + LAGHOYDE, z) - LAGHOYDE
+        return max(mm, 0.0) / FLYTTHASTIGHET
+
+    def flytt_uten_bue(fra_xy, til_xy, z, z_forrige, vinkel):
+        """Til neste start uten bue. Nabospor (kort avstand): rett dit.
+        Lang avstand: løft FRIGANG_MM over laget, flytt, senk."""
+        if not VEKSLENDE and not er_delt():
+            # Som før: via parkhøyden
+            flytt(fra_xy[0], fra_xy[1], STARTPOS[2], fart=FLYTTHASTIGHET)
+            flytt(til_xy[0], til_xy[1], STARTPOS[2], fart=FLYTTHASTIGHET, vinkel=vinkel)
+        elif avstand(fra_xy, til_xy) > 2 * senteravstand() + 1e-6:
+            zh = max(z, z_forrige) + FRIGANG_MM
+            flytt(fra_xy[0], fra_xy[1], zh, fart=FLYTTHASTIGHET)
+            flytt(til_xy[0], til_xy[1], zh, fart=FLYTTHASTIGHET, vinkel=vinkel)
+        flytt(til_xy[0], til_xy[1], z, fart=FLYTTHASTIGHET, vinkel=vinkel)
+
     def bue_av(lag, siste=False):
         if TEST_UTEN_SVEIS:
             return
@@ -625,10 +787,17 @@ def skriv_jbi(segmenter):
         if vifte:
             instruksjoner.append(f"TIMER T={5}")
             instruksjoner.append(f"DOUT OT#({VIFTE_UTGANG}) ON")
-        if PAUSE_MODUS == "manuell" or lag == 0 or siste:
+        if siste:
+            instruksjoner.append(f"TIMER T={200}")   # avkjøling med vifte, ingen PAUSE
+        elif lag == 0 and PAUSE_MODUS == "formel" and PAUSE_ETTER_LAG1 is not None \
+                and 1 not in PAUSE_ETTER_LAG:
+            rest = max(PAUSE_ETTER_LAG1 - ((5 + WAITVIFTE) if vifte else 0) - ekstra_flyttetid(lag), 0.0)
+            instruksjoner.append(f"TIMER T={rest:.1f}")    # fast pause etter lag 1
+        elif PAUSE_MODUS == "manuell" or lag == 0 or (lag + 1) in PAUSE_ETTER_LAG:
             instruksjoner.append("PAUSE")          # etter lag 1: vent manuelt til < 150 C
         else:
             rest = timer_for(lag + 2, vifte)       # lag er 0-basert, neste lag har nr lag+2
+            rest = max(rest - ekstra_flyttetid(lag), 0.0)
             instruksjoner.append(f"TIMER T={rest:.1f}")
         if VENT_TEMP and not siste:
             instruksjoner.append(f"WAIT IN#({VENT_IN_NR})=ON")
@@ -636,43 +805,46 @@ def skriv_jbi(segmenter):
             instruksjoner.append(f"DOUT OT#({VIFTE_UTGANG}) OFF")
             instruksjoner.append(f"TIMER T={WAITVIFTE}")
 
-    def lagvinkler(deler, lag):
-        """Startvinkel + vinkel per punkt. Sidevinkel speiles på lag som kjøres motsatt vei."""
-        fortegn = -1 if (VEKSLENDE and lag % 2 == 1) else 1
-        (psi0, k0, s0), per_punkt = brennervinkler(deler, fortegn)
+    def lagvinkler(segmenter, lag):
+        """Startvinkel + vinkel per punkt. Sidevinkel speiles på lag som kjøres
+        motsatt vei, og på speilede lag (speiling bytter venstre og høyre)."""
+        speilet, snudd = lagvariant(lag)
+        fortegn = (-1 if snudd else 1) * (-1 if speilet else 1)
+        (psi0, k0, s0), per_punkt = brennervinkler(segmenter, fortegn)
         return vippet_vinkel(VINKEL_RETT, psi0, k0, s0), per_punkt
 
     if VIFTE_MODUS != "av" and not TEST_UTEN_SVEIS:
         instruksjoner.append(f"DOUT OT#({VIFTE_UTGANG}) OFF")
-    first = segmenter[0].fra
-    v_start, _ = lagvinkler(segmenter, 0)
+    forste_del = deler_for_lag(deler, 0)[0]
+    first = forste_del[0].fra
+    v_start, _ = lagvinkler(forste_del, 0)
     flytt(*STARTPOS, bevegelse="MOVJ")
     flytt(first[0], first[1], STARTPOS[2], bevegelse="MOVJ", vinkel=v_start)
     flytt(first[0], first[1], Z_START, fart=FLYTTHASTIGHET, vinkel=v_start)
-    siste_xy = first
+    siste_xy, siste_z = first, Z_START
 
     for lag in range(ANTALL_LAG):
         z = Z_START + lag * LAGHOYDE
-        deler = snu_segmenter(segmenter) if (VEKSLENDE and lag % 2 == 1) else segmenter
-        start_xy = deler[0].fra
-        v_start, vinkler = lagvinkler(deler, lag)
-        if lag > 0:
-            if VEKSLENDE:
-                flytt(start_xy[0], start_xy[1], z, fart=FLYTTHASTIGHET, vinkel=v_start)
+        lagdeler = deler_for_lag(deler, lag)
+        for nr, segmenter in enumerate(lagdeler):
+            start_xy = segmenter[0].fra
+            v_start, vinkler = lagvinkler(segmenter, lag)
+            if lag > 0 or nr > 0:
+                flytt_uten_bue(siste_xy, start_xy, z, siste_z, v_start)
+            merke = chr(ord("A") + nr) if len(lagdeler) > 1 else ""
+            instruksjoner.append(f"*LAG{lag+1}{merke}")
+            bue_paa(lag)
+            for (xy, bevegelse, sone, er_l_punkt), (psi, kjore, side) in zip(baneinstruksjoner(segmenter), vinkler):
+                fart, vinkel = innstillinger_for(sone, lag)
+                vinkel = vippet_vinkel(vinkel, psi, kjore, side)
+                pl = PL_L if er_l_punkt else None
+                flytt(xy[0], xy[1], z, bevegelse=bevegelse,
+                      fart=fart, vinkel=vinkel, pl=pl)
+            if nr == len(lagdeler) - 1:
+                bue_av(lag, siste=(lag == ANTALL_LAG - 1))   # vifte/PAUSE etter siste del
             else:
-                flytt(siste_xy[0], siste_xy[1], STARTPOS[2], fart=FLYTTHASTIGHET)
-                flytt(start_xy[0], start_xy[1], STARTPOS[2], fart=FLYTTHASTIGHET, vinkel=v_start)
-                flytt(start_xy[0], start_xy[1], z, fart=FLYTTHASTIGHET, vinkel=v_start)
-        instruksjoner.append(f"*LAG{lag+1}")
-        bue_paa(lag)
-        for (xy, bevegelse, sone, er_l_punkt), (psi, kjore, side) in zip(baneinstruksjoner(deler), vinkler):
-            fart, vinkel = innstillinger_for(sone, lag)
-            vinkel = vippet_vinkel(vinkel, psi, kjore, side)
-            pl = PL_L if er_l_punkt else None
-            flytt(xy[0], xy[1], z, bevegelse=bevegelse,
-                  fart=fart, vinkel=vinkel, pl=pl)
-        bue_av(lag, siste=(lag == ANTALL_LAG - 1))
-        siste_xy = deler[-1].til
+                bue_av_mellom()
+            siste_xy, siste_z = segmenter[-1].til, z
 
     flytt(siste_xy[0], siste_xy[1], SLUTTPOS[2], fart=FLYTTHASTIGHET)
     flytt(*SLUTTPOS, bevegelse="MOVJ")
@@ -714,7 +886,7 @@ def banelengde(segmenter) -> float:
     return total
 
 
-def samle_parametere(segmenter):
+def samle_parametere():
     """Alle parametere som ble brukt, som (gruppe, navn, verdi)-rader."""
     p = [
         ("Jobb", "JOBBNAVN", JOBBNAVN),
@@ -743,6 +915,15 @@ def samle_parametere(segmenter):
         ("Sveiseprosess", "PROGRAM_LAG1", PROGRAM_LAG1),
         ("Sveiseprosess", "WAITTIME (s)", WAITTIME),
         ("Vifte/vent", "PAUSE_MODUS / START / PER_LAG", f"{PAUSE_MODUS} / {PAUSE_START} / {PAUSE_PER_LAG}"),
+        ("Vifte/vent", "PAUSE_KNEKK_LAG / PER_LAG_ETTER", f"{PAUSE_KNEKK_LAG} / {PAUSE_PER_LAG_ETTER}"),
+        ("Vifte/vent", "TREKK_FRA_FLYTT", TREKK_FRA_FLYTT),
+        ("Vifte/vent", "PAUSE_ETTER_LAG1 (s)", PAUSE_ETTER_LAG1 if PAUSE_ETTER_LAG1 is not None else "manuell"),
+        ("Vifte/vent", "PAUSE_ETTER_LAG", PAUSE_ETTER_LAG),
+        ("Vifte/vent", "Trykk start etter buestopp (s)",
+         ", ".join(f"etter lag {L}: {trykk_start_etter(L + 1, VIFTE_MODUS == 'hvert_lag'):.0f}"
+                   for L in PAUSE_ETTER_LAG if 1 < L < ANTALL_LAG) or "-"),
+        ("Vifte/vent", "Pause per lag (s)", ", ".join(f"{n}:{pause_for(n):.0f}" for n in range(3, ANTALL_LAG + 1))
+         if PAUSE_MODUS == "formel" else "manuell"),
         ("Vifte/vent", "VIFTE_MODUS / VIFTE_UTGANG", f"{VIFTE_MODUS} / {VIFTE_UTGANG}"),
         ("Vifte/vent", "VENT_TEMP / VENT_IN_NR", f"{VENT_TEMP} / {VENT_IN_NR}"),
         ("Robot", "USER / TOOL", f"{USER} / {TOOL}"),
@@ -765,11 +946,19 @@ def samle_parametere(segmenter):
             ("Geometri", "T_SLUTT_X_OFFSET (mm)", T_SLUTT_X_OFFSET),
         ]
     if FORM == "I":
-        p.insert(9, ("Geometri", "I_BUNNLENGDE (mm)", I_BUNNLENGDE))
+        p[9:9] = [
+            ("Geometri", "I_BUNNLENGDE (mm)", I_BUNNLENGDE),
+            ("Geometri", "I_DELT", I_DELT),
+            ("Geometri", "I_BYTT_DIAGONAL", I_BYTT_DIAGONAL),
+            ("Geometri", "I_U_INNTRUKKET", I_U_INNTRUKKET),
+        ]
+        if I_DELT:
+            p.append(("Vifte/vent", "WAITTIME_MELLOM (s)", WAITTIME_MELLOM))
+            p.append(("Robot", "FRIGANG_MM", FRIGANG_MM))
     return p
 
 
-def skriv_oversikt(segmenter, jbi_instruksjoner=None, bildefil=None):
+def skriv_oversikt(deler, jbi_instruksjoner=None, bildefil=None):
     """Skriver én oversiktsfil per kjøring + legger til en rad i oversikt_alle.csv.
 
     Filene havner i mappen "Oversikt" ved siden av skriptet og overskrives aldri
@@ -780,17 +969,18 @@ def skriv_oversikt(segmenter, jbi_instruksjoner=None, bildefil=None):
     mappe.mkdir(exist_ok=True)
     stem = f"{na:%Y-%m-%d_%H%M%S}_{JOBBNAVN}_{FORM}"
 
-    bevegelser = baneinstruksjoner(segmenter)
-    n_movl = sum(1 for b in bevegelser if b[1] == "MOVL")
-    n_movc = sum(1 for b in bevegelser if b[1] == "MOVC")
-    lengde_lag = banelengde(segmenter)
+    alle = [(seg, baneinstruksjoner(seg)) for seg in deler]
+    n_movl = sum(1 for _, bev in alle for b in bev if b[1] == "MOVL")
+    n_movc = sum(1 for _, bev in alle for b in bev if b[1] == "MOVC")
+    lengde_lag = sum(banelengde(seg) for seg in deler)
     sveiselengde = lengde_lag * ANTALL_LAG
     teoretisk_hoyde = ANTALL_LAG * LAGHOYDE
     # Grov tid: kun sveisebevegelser, uten oppstart/ventetid
     def tid_lag(lag):
         return sum(
             avstand(a[0], b[0]) / innstillinger_for(b[2], lag)[0]
-            for a, b in zip([(segmenter[0].fra, "", "", False), *bevegelser], bevegelser)
+            for seg, bev in alle
+            for a, b in zip([(seg[0].fra, "", "", False), *bev], bev)
         )
     tid_s = tid_lag(0) + tid_lag(1) * (ANTALL_LAG - 1)
     if TEST_UTEN_SVEIS:
@@ -799,8 +989,6 @@ def skriv_oversikt(segmenter, jbi_instruksjoner=None, bildefil=None):
         ventetid_s = sum(pause_for(n) for n in range(3, ANTALL_LAG + 1))   # + manuell pause etter lag 1
     else:
         ventetid_s = WAITTIME * ANTALL_LAG
-    start, slutt = segmenter[0].fra, segmenter[-1].til
-
     linjer = [
         f"OVERSIKT {JOBBNAVN}",
         "=" * 60,
@@ -816,11 +1004,14 @@ def skriv_oversikt(segmenter, jbi_instruksjoner=None, bildefil=None):
         f"Teoretisk veggehøyde:       {teoretisk_hoyde:.1f} mm ({ANTALL_LAG} x {LAGHOYDE} mm)",
         f"Sveiselengde per lag:       {lengde_lag:.1f} mm",
         f"Sveiselengde totalt:        {sveiselengde:.1f} mm",
+        f"Sveiser per lag:            {len(deler)}",
         f"Bevegelser per lag:         {n_movl} MOVL + {n_movc} MOVC",
         f"Grov sveisetid (kun bane):  {tid_s / 60:.1f} min (+ {ventetid_s / 60:.1f} min ventetid etter ARCOF)",
-        f"Start XY (lag 1):           {start}",
-        f"Slutt XY (lag 1):           {slutt}",
     ]
+    for nr, seg in enumerate(deler):
+        merke = f" del {chr(ord('A') + nr)}" if len(deler) > 1 else ""
+        linjer += [f"Start XY (lag 1{merke}):".ljust(28) + f"{seg[0].fra}",
+                   f"Slutt XY (lag 1{merke}):".ljust(28) + f"{seg[-1].til}"]
     if jbi_instruksjoner is not None:
         linjer += [
             f"Posisjoner i JBI:           {sum(1 for i in jbi_instruksjoner if i.startswith(('MOVL', 'MOVJ', 'MOVC')))}",
@@ -829,18 +1020,21 @@ def skriv_oversikt(segmenter, jbi_instruksjoner=None, bildefil=None):
 
     linjer += ["", "PARAMETERE", "-" * 60]
     gruppe = None
-    for g, navn, verdi in samle_parametere(segmenter):
+    for g, navn, verdi in samle_parametere():
         if g != gruppe:
             linjer.append(f"[{g}]")
             gruppe = g
         linjer.append(f"  {navn:<28} {verdi}")
 
     linjer += ["", "BANE (lag 1, U-sving: MOVC start, topp, slutt)", "-" * 60]
-    for i, s in enumerate(segmenter, start=1):
-        tekst = f"  {i}: {s.typ:5} {s.fra} -> {s.til}"
-        if s.typ == "u":
-            tekst += "   MOVC " + " ".join(f"({p[0]:.3f}, {p[1]:.3f})" for p in movc_punkter(s))
-        linjer.append(tekst)
+    for nr, segmenter in enumerate(deler):
+        if len(deler) > 1:
+            linjer.append(f" Del {chr(ord('A') + nr)}:")
+        for i, s in enumerate(segmenter, start=1):
+            tekst = f"  {i}: {s.typ:5} {s.fra} -> {s.til}"
+            if s.typ == "u":
+                tekst += "   MOVC " + " ".join(f"({p[0]:.3f}, {p[1]:.3f})" for p in movc_punkter(s))
+            linjer.append(tekst)
 
     linjer += ["", "Notater (fyll inn selv etter sveising):", "  ", "  ",
                "", "MERK: Banen er generert, ikke validert på robot."]
@@ -874,6 +1068,7 @@ def skriv_oversikt(segmenter, jbi_instruksjoner=None, bildefil=None):
         "Program lag 1": PROGRAM_LAG1 or PROGRAM,
         "Fart lag 1 mm/s": FORSTE_LAG_HASTIGHET or SVEISEHASTIGHET,
         "Vekslende": "Ja" if VEKSLENDE else "Nei",
+        "Sveiser per lag": len(deler),
         "Sveiselengde totalt mm": round(sveiselengde, 1),
         "Oversiktsfil": txt.name,
         "Sidevinkel grader": SIDEVINKEL,
@@ -899,24 +1094,26 @@ def skriv_oversikt(segmenter, jbi_instruksjoner=None, bildefil=None):
 
 def main():
     #valider_innstillinger()
-    segmenter = generer_segmenter()
-    print(f"FORM={FORM} | segmenter={len(segmenter)} | "
+    deler = generer_deler()
+    print(f"FORM={FORM} | sveiser per lag={len(deler)} | "
           f"senteravstand={senteravstand():g} mm")
-    print(f"Start XY={segmenter[0].fra}; Slutt XY={segmenter[-1].til}; "
-          f"Avstand mellom start/slutt={avstand(segmenter[0].fra, segmenter[-1].til):.2f} mm")
-    for i, s in enumerate(segmenter, start=1):
-        print(f"  {i}: {s.typ:5} {s.fra} -> {s.til}")
+    for nr, segmenter in enumerate(deler):
+        merke = f"Del {chr(ord('A') + nr)}: " if len(deler) > 1 else ""
+        print(f"{merke}Start XY={segmenter[0].fra}; Slutt XY={segmenter[-1].til}; "
+              f"lengde={banelengde(segmenter):.1f} mm")
+        for i, s in enumerate(segmenter, start=1):
+            print(f"  {i}: {s.typ:5} {s.fra} -> {s.til}")
     bilde = BASE_DIR / "Forhandsvisning" / f"{JOBBNAVN}_{FORM}_XY.png" if LAGRE_BILDE else None
     if LAGRE_BILDE or VIS_BANE:
-        vis_forhandsvisning(segmenter, bilde)
+        vis_forhandsvisning(deler, bilde)
     instruksjoner = None
     if LAG_JBI:
         print("ADVARSEL: JBI er IKKE validert på robotkontroller. Kontroller alt før kjøring.")
-        instruksjoner = skriv_jbi(segmenter)
+        instruksjoner = skriv_jbi(deler)
     else:
         print("Ingen JBI generert (LAG_JBI=False).")
     if LAG_OVERSIKT:
-        skriv_oversikt(segmenter, instruksjoner, bilde)
+        skriv_oversikt(deler, instruksjoner, bilde)
 
 
 if __name__ == "__main__":

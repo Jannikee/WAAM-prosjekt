@@ -9,9 +9,12 @@ To typer testmapper:
     hele mappen over (kan vaere to ulike sveiser i samme mappe).
   * Torrkjoring (mappenavn med _AV_, f.eks. L_7_AV_PL_8): en raafil med
     alle lag. Lagene skilles fra hverandre paa Z-hoyde.
+  * Sammenhengende logg: en raafil med flere buer (flere RX:start/RX:stop),
+    f.eks. naar loggen gikk hele kjoringen. Fila deles i ett lag per bue, med
+    samme marg foer og etter buen som de vanlige lagfilene har.
 """
 import csv
-from datetime import datetime
+from datetime import datetime, timedelta
 from math import hypot
 from statistics import median
 
@@ -29,6 +32,12 @@ Z_RETNING = 1               # 1 = storre S_z for hvert nytt lag
 Z_TOLERANSE_MM = 0.85
 BANELENGDE_MM = (105.0, 135.0)   # gyldig XY-lengde per lag
 MIN_S_PUNKTER_PER_LAG = 40
+
+# Sammenhengende logg (deles i lag paa RX:start / RX:stop)
+MIN_BUE_S = 15.0            # kortere bue = falsk start, slaas sammen med neste bue
+MAKS_FALSK_START_PAUSE_S = 120.0   # ... hvis neste start kommer innen saa mange sekunder
+FOR_BUE_S = 0.5             # marg foer buestart (som de vanlige lagfilene)
+ETTER_BUE_S = 6.5           # marg etter buestopp (som de vanlige lagfilene)
 # ================================================================
 
 KOL = {navn: i for i, navn in enumerate(LOGG_KOLONNER)}
@@ -255,6 +264,45 @@ def del_i_lag(rader):
     return lag
 
 
+# -------------------- sammenhengende logg --------------------
+def buer(rader):
+    """[(start, stopp)] for hver bue i en raafil, fra RX:start/RX:stop.
+    Korte buer (falske starter) slaas sammen med neste bue."""
+    par, aapen = [], None
+    for r in rader:
+        w = r[KOL["word"]]
+        if w not in ("RX:start", "RX:stop") or (t := tid(r[0])) is None:
+            continue
+        if w == "RX:start" and aapen is None:
+            aapen = t
+        elif w == "RX:stop" and aapen is not None:
+            par.append([aapen, t])
+            aapen = None
+    ut = []
+    for a, b in par:
+        if ut and (ut[-1][1] - ut[-1][0]).total_seconds() < MIN_BUE_S \
+                and (a - ut[-1][1]).total_seconds() <= MAKS_FALSK_START_PAUSE_S:
+            ut[-1][1] = b
+        else:
+            ut.append([a, b])
+    return ut
+
+
+def del_paa_bue(rader, buer_):
+    """Ett lag per bue: rader fra FOR_BUE_S foer start til ETTER_BUE_S etter stopp."""
+    lag = []
+    for a, b in buer_:
+        fra, til = a - timedelta(seconds=FOR_BUE_S), b + timedelta(seconds=ETTER_BUE_S)
+        lag.append([r for r in rader if (t := tid(r[0])) is not None and fra <= t <= til])
+    return lag
+
+
+def flere_buer(kilde):
+    """Rask sjekk: har raafila mer enn en buestart?"""
+    with kilde.open(encoding="utf-8-sig", errors="replace") as fh:
+        return fh.read().count("RX:start") > 1
+
+
 # -------------------- hovedfunksjon --------------------
 def etterbehandle(mappe="", skriv=True, overskriv=False):
     """Behandle alle testmapper under Ubehandlet/<mappe>."""
@@ -310,9 +358,24 @@ def etterbehandle(mappe="", skriv=True, overskriv=False):
                         print("   ", x)
                     hoppet += len(filer)
                     continue
-                plan = [(nr, (lambda f=f: les_raalogg(f))) for nr, (f, _, _) in enumerate(tider, 1)]
-                for nr, (f, _, _) in enumerate(tider, 1):
-                    print(f"  {f.name} -> Lag {nr:02d}")
+                plan, nr = [], 0
+                for f, _, _ in tider:
+                    deler = None
+                    if flere_buer(f):
+                        rader = les_raalogg(f)
+                        b = buer(rader)
+                        if len(b) > 1:
+                            deler = del_paa_bue(rader, b)
+                    if deler is None:   # vanlig: en raafil = ett lag
+                        nr += 1
+                        plan.append((nr, (lambda f=f: les_raalogg(f))))
+                        print(f"  {f.name} -> Lag {nr:02d}")
+                    else:               # sammenhengende logg: ett lag per bue
+                        for d in deler:
+                            nr += 1
+                            plan.append((nr, (lambda d=d: d)))
+                        print(f"  {f.name} -> Lag {nr - len(deler) + 1:02d}-{nr:02d} "
+                              f"(sammenhengende logg, delt paa {len(deler)} buer)")
         except Exception as ex:
             print("  HOPPER OVER:", ex)
             hoppet += len(filer)

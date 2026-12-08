@@ -3,7 +3,8 @@
 Lager:
   * Sveiserapport.xlsx - ark "Testoversikt" (en rad per test) og "Alle lag"
   * en figur per test  - strom, spenning, WFS, effekt, hastighet, varmetilforsel per lag
-  * Sammenligning.png  - alle tester side om side
+  * Sammenligning_<gruppe>.png - testene side om side, en figur per gruppe i
+    SAMMENLIGNING_GRUPPER (f.eks. I-kjoringer for seg, vegger/U/L/T for seg)
 
 Verdiene er MEDIAN over bue-paa-perioden (strom >= ARC_STROM_MIN_A).
 Energi = integrert effekt (trapes) over buetiden. Varmetilforsel = energi / banelengde.
@@ -35,13 +36,34 @@ KANALNAVN = {
 #   gen_start: (X_START, Y_START) i generatoren. Brukes til aa regne generator -> robotlogg
 #              ut fra foerste buepunkt paa lag 1 (maa vaere lag 1 i filene).
 #   vifte_fra: foerste lag der viften gikk i pausen FOER laget (None = aldri)
+# STANDARD gjelder alle tester som starter med et av STANDARD_FOR-prefiksene (samme plassering,
+# kan variere noen mm). I TERMOPAR_OPPSETT overstyres bare det som var annerledes for en test.
+TERMOPAR_STANDARD = dict(
+    pos={"c1": (-6.8, -4.0, -1.5), "c2": (-26.0, -78.0, -1.5), "c3": (-26.0, 68.0, -1.5)},
+    gen_start=(-75.0, -64.0),
+    vifte_fra=2,          # vifte etter hvert lag (generatoren slaar den paa etter lag 1)
+)
+STANDARD_FOR = ("D1_B1",)
+STANDARD_FRA_DATO = (12, 2)   # (maaned, dag): eldre mapper (f.eks. 11/30 D1_B1_F2) hadde annet oppsett
 TERMOPAR_OPPSETT = {
-    "D1_B1_F5": dict(
-        pos={"c1": (-6.8, -4.0, -1.5), "c2": (-26.0, -78.0, -1.5), "c3": (-26.0, 68.0, -1.5)},
-        gen_start=(-75.0, -64.0),
-        vifte_fra=6,
-    ),
+    "D1_B1_F5": dict(vifte_fra=6),   # viften ble slaatt paa mellom lag 5 og 6
 }
+
+
+def _dato(mappe):
+    deler = [d for d in Path(mappe or "").parts if d.isdigit()]
+    return (int(deler[0]), int(deler[1])) if len(deler) >= 2 else None
+
+
+def oppsett_for(test, mappe=None):
+    """Termopar-oppsett for en test: standard + eventuelle avvik, None hvis ukjent.
+    Standarden brukes bare for mapper fra og med STANDARD_FRA_DATO."""
+    if not test:
+        return None
+    dato = _dato(mappe)
+    if test.startswith(STANDARD_FOR) and (dato is None or dato >= STANDARD_FRA_DATO):
+        return {**TERMOPAR_STANDARD, **TERMOPAR_OPPSETT.get(test, {})}
+    return TERMOPAR_OPPSETT.get(test)
 # Kanaler som skal holdes utenfor fordi termoparet var daarlig festet, selv om verdiene
 # ser gyldige ut (f.eks. c2 i F7 viste ca. 50 C mens de andre viste 170 C).
 #   {test: {kanal: None}}            -> hele testen
@@ -50,6 +72,12 @@ TERMOPAR_OPPSETT = {
 KANAL_FEIL = {
     "D1_B1_F7": {"c2": None},
 }
+# Sammenligningsfigurer: en figur per gruppe. En test havner i den foerste gruppen der
+# navnet starter med et av prefiksene. Tester som ikke passer noen gruppe, havner i REST_GRUPPE.
+SAMMENLIGNING_GRUPPER = {
+    "I": ("D1_B1",),          # I-kjoringene (dobbel T)
+}
+REST_GRUPPE = "Vegger_U_L_T"    # streker, U-er, L-er og T-er
 SNITT_KANALER = ["c1", "c2", "c3"]   # brukes til gjennomsnittlig plate-temperatur ved lagstart
 MAKS_PAUSE_S = 1800.0               # lengre mellomrom mellom to lag regnes ikke som en pause
 # ================================================================
@@ -141,7 +169,7 @@ def legg_til_termopar(grupper):
                 p = (start - slutt).total_seconds()
                 if 0 < p <= MAKS_PAUSE_S:
                     rad["Pause_for_s"] = r(p, 0)
-        oppsett = TERMOPAR_OPPSETT.get(test)
+        oppsett = oppsett_for(test, mappe)
         if not oppsett:
             continue
         lag1 = next((q for q in rader if q["Lag"] == 1 and q.get("_bane")), None)
@@ -243,7 +271,7 @@ def analyser(fil, hjorner):
         rad[f"Temp_slutt_C_{kanal}"] = r(serie[-1][1], 1)   # siste maaling i filen (ca. 6 s etter stopp)
     start = [rad[f"Temp_start_C_{k}"] for k in SNITT_KANALER if rad.get(f"Temp_start_C_{k}") is not None]
     rad["Temp_start_snitt_C"] = r(sum(start) / len(start), 1) if start else None
-    oppsett = TERMOPAR_OPPSETT.get(test)
+    oppsett = oppsett_for(test, rad["Mappe"])
     if oppsett and oppsett.get("vifte_fra") is not None and lag is not None:
         rad["Vifte_i_pause"] = 1 if lag >= oppsett["vifte_fra"] else 0
     rad["_fil_tider"] = fil_tider(fil)
@@ -400,61 +428,111 @@ def lag_figurer(grupper, oversikt):
         fig.savefig(RAPPORT / f"{slug}_temperaturforlop.png", dpi=150)
         plt.close(fig)
 
-    if len(oversikt) > 1:
+    sammenligning_figurer(oversikt, paneler, plt)
+
+
+def gruppe_for(test):
+    for navn, prefikser in SAMMENLIGNING_GRUPPER.items():
+        if test.startswith(prefikser):
+            return navn
+    return REST_GRUPPE
+
+
+def sammenligning_figurer(oversikt, paneler, plt):
+    """En sammenligningsfigur per gruppe (median over lag per test)."""
+    grupper = {}
+    for o in oversikt:
+        grupper.setdefault(gruppe_for(o["Test"]), []).append(o)
+    for gammel in RAPPORT.glob("Sammenligning*.png"):
+        gammel.unlink()   # fjern figurer fra grupper som ikke finnes lenger
+    for navn, dat_alle in grupper.items():
+        if len(dat_alle) < 2:
+            continue
         paneler2 = list(paneler)
-        if any(o.get("Temp_maks_C_c1") is not None for o in oversikt):
-            paneler2 += [("Temp_maks_C_c1", None, "Hoyeste temp. c1 (C)")]
-        rader_n = 2 if len(paneler2) <= 6 else 3
-        fig, axes = plt.subplots(rader_n, 3, figsize=(14, 3.5 * rader_n))
+        # temperatur og pause tas med naar noen tester i gruppen har det
+        for key, tittel in (("Temp_start_C_c1", "c1 ved lagstart (C, median)"),
+                            ("Temp_maks_C_c1", "Hoyeste temp. c1 (C)"),
+                            ("Pause_for_s", "Pause foer laget (s, median)")):
+            if any(o.get(key) is not None for o in dat_alle):
+                paneler2.append((key, None, tittel))
+        rader_n = -(-len(paneler2) // 3)
+        bredde = max(10, min(18, 4 + 0.35 * len(dat_alle)))
+        fig, axes = plt.subplots(rader_n, 3, figsize=(bredde, 3.6 * rader_n), squeeze=False)
         for ax, (key, _, tittel) in zip(axes.flat, paneler2):
             # tester uten verdi (f.eks. uten temperatur) tas ikke med i panelet
-            dat = [o for o in oversikt if o.get(key) is not None] if key.startswith("Temp_") else oversikt
+            dat = [o for o in dat_alle if o.get(key) is not None] \
+                if key.startswith(("Temp_", "Pause_")) else dat_alle
             ax.bar(range(len(dat)), [o.get(key) or 0 for o in dat])
             ax.set_xticks(range(len(dat)))
-            ax.set_xticklabels([o["Test"] for o in dat], rotation=60, ha="right", fontsize=7)
+            navn_ant = {}
+            for o in dat_alle:
+                navn_ant[o["Test"]] = navn_ant.get(o["Test"], 0) + 1
+            # samme testnavn i flere mapper: vis mappa i tillegg, saa de kan skilles
+            ax.set_xticklabels([o["Test"] if navn_ant[o["Test"]] == 1 else f'{o["Test"]} ({o["Mappe"]})'
+                                for o in dat], rotation=60, ha="right",
+                               fontsize=8 if len(dat_alle) <= 20 else 6)
             ax.set_title(tittel, fontsize=10)
             ax.grid(axis="y", alpha=0.25)
         for ax in list(axes.flat)[len(paneler2):]:
             ax.axis("off")
-        fig.suptitle("Sammenligning av tester (median over lag)", fontsize=12)
+        fig.suptitle(f"Sammenligning av tester: {navn.replace('_', ', ')} (median over lag)", fontsize=12)
         fig.tight_layout()
-        fig.savefig(RAPPORT / "Sammenligning.png", dpi=150)
+        fig.savefig(RAPPORT / f"Sammenligning_{navn}.png", dpi=150)
         plt.close(fig)
 
 
 def termopar_figurer(grupper):
-    """Per test: oekning, avstand bue-termopar og pause per lag (bare tester med termopar-oppsett)."""
+    """Per test med temperaturdata: temperatur ved lagstart, oekning i laget, pause foer
+    laget og (hvis plasseringen er kjent i TERMOPAR_OPPSETT) minste avstand bue-termopar.
+    Tester uten kjent plassering faar figuren uten avstandspanelet."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     for (mappe, test), rader in sorted(grupper.items()):
-        kanaler = sorted({k[-2:] for q in rader for k in q if k.startswith("Avstand_min_mm_") and q[k] is not None})
+        kanaler = sorted({k.rsplit("_", 1)[-1] for q in rader for k in q
+                          if k.startswith("Temp_start_C_") and q[k] is not None})
         if not kanaler:
             continue
-        rader = sorted(rader, key=lambda q: q["Lag"])
-        fig, (a1, a2, a3) = plt.subplots(1, 3, figsize=(15, 4))
+        rader = sorted((q for q in rader if q.get("Lag") is not None), key=lambda q: q["Lag"])
+        avstand = any(q.get(f"Avstand_min_mm_{k}") is not None for q in rader for k in kanaler)
+        fig, akser = plt.subplots(2, 2, figsize=(13, 8))
+        a0, a1, a2, a3 = akser.ravel()
         for kanal in kanaler:
             navn = KANALNAVN.get(kanal, kanal)
+            pts = [(q["Lag"], q[f"Temp_start_C_{kanal}"]) for q in rader
+                   if q.get(f"Temp_start_C_{kanal}") is not None]
+            if pts:
+                a0.plot(*zip(*pts), marker="o", linewidth=1.3, label=navn)
             pts = [(q["Lag"], q[f"Temp_maks_C_{kanal}"] - q[f"Temp_start_C_{kanal}"]) for q in rader
                    if q.get(f"Temp_maks_C_{kanal}") is not None and q.get(f"Temp_start_C_{kanal}") is not None]
             if pts:
                 a1.plot(*zip(*pts), marker="o", linewidth=1.3, label=navn)
-            pts = [(q["Lag"], q[f"Avstand_min_mm_{kanal}"]) for q in rader if q.get(f"Avstand_min_mm_{kanal}") is not None]
+            pts = [(q["Lag"], q[f"Avstand_min_mm_{kanal}"]) for q in rader
+                   if q.get(f"Avstand_min_mm_{kanal}") is not None]
             if pts:
-                a2.plot(*zip(*pts), marker="o", linewidth=1.3, label=navn)
+                a3.plot(*zip(*pts), marker="o", linewidth=1.3, label=navn)
+        a0.set_title("Temperatur ved lagstart (C)", fontsize=10)
         a1.set_title("Temperaturokning i laget (maks - start, C)", fontsize=10)
-        a2.set_title("Minste avstand bue-termopar (mm, 3D)", fontsize=10)
-        pause = [(q["Lag"], q["Pause_for_s"], q.get("Vifte_i_pause")) for q in rader if q.get("Pause_for_s") is not None]
+        pause = [(q["Lag"], q["Pause_for_s"], q.get("Vifte_i_pause")) for q in rader
+                 if q.get("Pause_for_s") is not None]
         if pause:
-            farger = ["tab:green" if v else "tab:gray" for _, _, v in pause]
-            a3.bar([p[0] for p in pause], [p[1] for p in pause], color=farger)
-            a3.set_title("Pause foer laget (s), gronn = vifte", fontsize=10)
-        for ax in (a1, a2, a3):
+            kjent = any(v is not None for _, _, v in pause)
+            farger = [("tab:green" if v else "tab:gray") if kjent else "tab:blue" for _, _, v in pause]
+            a2.bar([p[0] for p in pause], [p[1] for p in pause], color=farger)
+        a2.set_title("Pause foer laget (s)" + (", gronn = vifte" if pause and kjent else ""), fontsize=10)
+        if avstand:
+            a3.set_title("Minste avstand bue-termopar (mm, 3D)", fontsize=10)
+        else:
+            a3.text(0.5, 0.5, "Plassering ukjent\n(legg testen inn i TERMOPAR_OPPSETT)",
+                    ha="center", va="center", transform=a3.transAxes, color="gray")
+            a3.set_title("Minste avstand bue-termopar", fontsize=10)
+            a3.set_yticks([])
+        for ax in (a0, a1, a2, a3):
             ax.set_xlabel("Lag")
             ax.grid(alpha=0.25)
             ax.set_xticks([q["Lag"] for q in rader])
-        a1.legend(fontsize=7)
-        fig.suptitle(f"{test}: termopar og pauser", fontsize=12)
+        a0.legend(fontsize=7)
+        fig.suptitle(f"{mappe} {test}: termopar og pauser", fontsize=12)
         fig.tight_layout()
         slug = "_".join([p for p in Path(mappe).parts if p != "."] + [test])
         fig.savefig(RAPPORT / f"{slug}_termopar.png", dpi=150)

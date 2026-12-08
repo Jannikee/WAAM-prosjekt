@@ -1,0 +1,106 @@
+OVERSIKT ITEST
+============================================================
+Dato:            2026-12-04 13:24:58
+Type sveis:      I-vegg (dobbel T)
+Jobbnavn (JBI):  ITEST
+JBI generert:    Ja
+Uten sveis:      Nei
+
+RESULTAT
+------------------------------------------------------------
+Antall lag:                 16
+Teoretisk veggehøyde:       28.8 mm (16 x 1.8 mm)
+Sveiselengde per lag:       616.7 mm
+Sveiselengde totalt:        9866.4 mm
+Sveiser per lag:            2
+Bevegelser per lag:         122 MOVL + 6 MOVC
+Grov sveisetid (kun bane):  22.5 min (+ 8.0 min ventetid etter ARCOF)
+Start XY (lag 1 del A):     (-75.0, -64.0)
+Slutt XY (lag 1 del A):     (25.0, 49.9)
+Start XY (lag 1 del B):     (25.0, 53.8)
+Slutt XY (lag 1 del B):     (-75.0, -60.1)
+Posisjoner i JBI:           2098
+ARCON / ARCOF:              32 / 32
+
+PARAMETERE
+------------------------------------------------------------
+[Jobb]
+  JOBBNAVN                     ITEST
+  FORM                         I (I-vegg (dobbel T))
+  LAG_JBI                      True
+  TEST_UTEN_SVEIS              False
+[Geometri]
+  T_TOPPLENGDE (mm)            100.0
+  T_STAMME_LENGDE (mm)         110.0
+  T_EKSTRA_INNSPENNING (mm)    0.0
+  T_STAMME_SENTER_X            None
+  T_SLUTT_X_OFFSET (mm)        0.0
+  I_BUNNLENGDE (mm)            None
+  I_DELT                       True
+  I_BYTT_DIAGONAL              True
+  I_U_INNTRUKKET               True
+[Lag]
+  ANTALL_LAG                   16
+  LAGHOYDE (mm)                1.8
+  VEKSLENDE                    True
+  X_START, Y_START, Z_START    -75.0, -64.0, 82
+  FLERE_PUNKTER                True
+  PUNKTAVSTAND (mm)            5.0
+[Hastighet]
+  SVEISEHASTIGHET (mm/s)       7.0
+  FORSTE_LAG_HASTIGHET (mm/s)  12.0
+  HASTIGHET_L (mm/s)           samme som rett
+  HASTIGHET_U (mm/s)           12.0
+  FLYTTHASTIGHET (mm/s)        11.0
+  LEDDHASTIGHET (VJ %)         0.78
+  SONE_L_MM / SONE_U_MM        10.0 / 3.0
+  PL_L                         1
+  ACC / DEC                    20 / 20
+[Streng]
+  BEADWIDTH (mm)               7.8
+  OVERLAP                      0.5
+  Senteravstand (mm)           3.9
+[Sveiseprosess]
+  PROGRAM                      ARGF2
+  PROGRAM_LAG1                 ARGF1
+  WAITTIME (s)                 30
+[Vifte/vent]
+  PAUSE_MODUS / START / PER_LAG manuell / 108.0 / 4.2
+  VIFTE_MODUS / VIFTE_UTGANG   hvert_lag / 9
+  VENT_TEMP / VENT_IN_NR       False / 17
+[Robot]
+  USER / TOOL                  1 / 1
+  RX, RY, RZ                   0.0, 0.0, -150.0
+[Brennervinkel]
+  SIDEVINKEL (grader)          0.0
+  KJOREVINKEL (grader)         0.0
+  OPP_VED_L / OPP_VED_U        True / True
+  OPP_NED_MM                   10.0
+[Robot]
+  STARTPOS                     (-107.0, -40.0, 200.0)
+  SLUTTPOS                     (-107.0, -40.0, 200.0)
+[Vifte/vent]
+  WAITTIME_MELLOM (s)          0
+[Robot]
+  FRIGANG_MM                   10.0
+
+BANE (lag 1, U-sving: MOVC start, topp, slutt)
+------------------------------------------------------------
+ Del A:
+  1: linje (-75.0, -64.0) -> (23.05, -64.0)
+  2: u     (23.05, -64.0) -> (23.05, -60.1)   MOVC (23.050, -64.000) (25.000, -62.050) (23.050, -60.100)
+  3: linje (23.05, -60.1) -> (-23.05, -60.1)
+  4: linje (-23.05, -60.1) -> (-23.05, 49.9)
+  5: linje (-23.05, 49.9) -> (25.0, 49.9)
+ Del B:
+  1: linje (25.0, 53.8) -> (-73.05, 53.8)
+  2: u     (-73.05, 53.8) -> (-73.05, 49.9)   MOVC (-73.050, 53.800) (-75.000, 51.850) (-73.050, 49.900)
+  3: linje (-73.05, 49.9) -> (-26.95, 49.9)
+  4: linje (-26.95, 49.9) -> (-26.95, -60.1)
+  5: linje (-26.95, -60.1) -> (-75.0, -60.1)
+
+Notater (fyll inn selv etter sveising):
+  
+  
+
+MERK: Banen er generert, ikke validert på robot.
