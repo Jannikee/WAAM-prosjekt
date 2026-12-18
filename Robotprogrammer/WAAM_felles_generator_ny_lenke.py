@@ -162,7 +162,7 @@ SLUTTPOS = (-107.0, -40.0, 200.0)
 
 # Brennerens RX, RY, RZ. Dette er ROBOTENS orienteringsverdier,
 # ikke nødvendigvis fysisk arbeid-/føringsvinkel i grader.
-RX, RY, RZ = 0.0, 0.0, -150.0  
+RX, RY, RZ = 0.0, 0.0, -180.0  
 VINKEL_RETT = (RX, RY, RZ)
 VINKEL_L = (RX, RY, RZ)
 VINKEL_U = (RX, RY, RZ)
@@ -172,12 +172,12 @@ VINKEL_U = (RX, RY, RZ)
 SIDEVINKEL = 0.0      # + = brenneren lener ut mot siden UTEN sveis (høyre i
                       #     kjøreretningen på lag 1), buen peker inn mot nabostrengen.
                       # - = motsatt side
-KJOREVINKEL = 0.0     # + = stikkende (buen peker framover), - = slepende
+KJOREVINKEL = 20.0     # + = stikkende (buen peker framover), - = slepende
 # Ved hjørner/svinger reises brenneren opp til loddrett, og legges ned igjen
 # på andre siden. Den står loddrett i selve hjørnet.
 OPP_VED_L = True      # reis opp ved 90-graders hjørner
 OPP_VED_U = True      # reis opp gjennom U-svingene (loddrett gjennom hele svingen)
-OPP_NED_MM = 10.0     # mm brenneren bruker på å reise seg før / legge seg ned etter
+OPP_NED_MM = 5.0     # mm brenneren bruker på å reise seg før / legge seg ned etter
 
 BASE_DIR = Path(__file__).resolve().parent
 def makro_for(lag):
@@ -551,14 +551,20 @@ def brennerretning(psi, kjore, side):
     return tuple(v / n for v in w)
 
 
+# Fortegn for vippingen. Sjekk i tørrkjøring at buen peker FRAMOVER (stikkende)
+# både langs X og langs Y. Peker den bakover i én retning: bytt fortegn der.
+FORTEGN_RX = -1
+FORTEGN_RY = 1
+
 def vippet_vinkel(basis, psi, kjore, side):
-    """(RX, RY, RZ) for basisorienteringen vippet til ønsket brennerretning."""
+    """Vipp direkte i robotens RX/RY. Kjøring langs X gir bare RY,
+    kjøring langs Y gir bare RX. RZ holdes fast."""
     if abs(kjore) < 1e-9 and abs(side) < 1e-9:
         return basis
-    w0, w = (0.0, 0.0, -1.0), brennerretning(psi, kjore, side)
-    akse = (w0[1]*w[2] - w0[2]*w[1], w0[2]*w[0] - w0[0]*w[2], w0[0]*w[1] - w0[1]*w[0])
-    vinkel = acos(max(-1.0, min(1.0, sum(a * b for a, b in zip(w0, w)))))
-    return _euler_fra_rot(_matmul(_rodrigues(akse, vinkel), _rot_fra_euler(*basis)))
+    rx0, ry0, rz0 = basis
+    vx = kjore * cos(psi) - side * sin(psi)   # vipping i X-retning -> RY
+    vy = kjore * sin(psi) + side * cos(psi)   # vipping i Y-retning -> RX
+    return (round(rx0 + FORTEGN_RX * vy, 4), round(ry0 + FORTEGN_RY * vx, 4), rz0)
 
 
 def _retning(a, b):
