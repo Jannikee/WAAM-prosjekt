@@ -46,7 +46,7 @@ from pathlib import Path
 # ============================================================
 # ENDRBARE PARAMETERE  (beholdt fra de tidligere generatorene)
 # ============================================================
-JOBBNAVN = "HTEST"               # Maks 8 ASCII bokstaver/tall
+JOBBNAVN = "H2TEST"               # Maks 8 ASCII bokstaver/tall
 FORM = "I"                     # "RETT", "L", "U", "T" eller "I"
 
 LAG_JBI = True              # False = kun XY-forhåndsvisning
@@ -58,17 +58,17 @@ LAG_OVERSIKT = True             # Lagrer oversikt (type, parametere, dato) i map
 # Basisgeometri og lag
 LENGDE = 100.0                 # RETT: hel lengde; L: total; U: per arm
 ANTALL_LAG = 16
-LAGHOYDE = 1.8
+LAGHOYDE = 1.4                 #1.8 eller 1.2/1.3
 X_START, Y_START, Z_START = -75.0, -66.0, 82
 VEKSLENDE = True
 FLERE_PUNKTER = True
 PUNKTAVSTAND = 5.0
 
 # Hastighet - separate innstillinger for rette deler, L og U
-SVEISEHASTIGHET = 7.0          # mm/s, rett strekning
+SVEISEHASTIGHET = 10.0          # mm/s, rett strekning
 FORSTE_LAG_HASTIGHET = 12.0    # mm/s, rette strekninger paa lag 1 (alle former). None = samme som SVEISEHASTIGHET
 HASTIGHET_L = None             # mm/s, ved L-hjørner (90 grader). None = samme fart som rette strekninger paa laget
-HASTIGHET_U = 12.0             # mm/s, ved U-svinger (MOVC, 180 grader). None = samme fart som rette strekninger paa laget
+HASTIGHET_U = 14.0             # mm/s, ved U-svinger (MOVC, 180 grader). None = samme fart som rette strekninger paa laget
 SONE_L_MM = 10.0               # mm før og etter L-hjørnet
 SONE_U_MM = 3.0               # mm før og etter U-svingen
 
@@ -79,7 +79,7 @@ DEC = 20
 
 
 # U og T: samme definisjon som tidligere U-kode
-BEADWIDTH = 7.8             # mm, nominell strengbredde 7.8 eller 8.7
+BEADWIDTH = 8.7            # mm, nominell strengbredde 7.8 eller 8.7
 OVERLAP = 0.5               # senteravstand = BEADWIDTH * OVERLAP
 # Merk: OVERLAP=0.7 her betyr 70 % av beadwidth i senteravstand,
 # og dermed omtrent 30 % geometrisk breddeoverlapp.
@@ -123,7 +123,7 @@ VENT_IN_NR = 17                 # IN#(n) som er ON naar roboten kan fortsette (n
 # ca. 3 C per lag og toppen (ifoelge Fourier-anslaget) holder seg omtrent lik.
 PAUSE_MODUS = "formel"         # "manuell" = PAUSE etter hvert lag, "formel" = TIMER per lag
 PAUSE_ETTER_LAG1 = 108.0      # s, fast pause foer lag 2 (formel-modus). None = manuell PAUSE (vent til c1 < 150 C)
-PAUSE_START = 108.0           # s, pause foer lag 3 (konstant: PAUSE_PER_LAG = 0)
+PAUSE_START = 100.0           # s, pause foer lag 3 (konstant: PAUSE_PER_LAG = 0)108.0 / 145
 PAUSE_PER_LAG = 0.0           # s ekstra per lag fram til knekken (0 = konstant)
 PAUSE_KNEKK_LAG = None        # siste lag med PAUSE_PER_LAG. None = ingen knekk (rett linje, som F7)
 PAUSE_PER_LAG_ETTER = 8.5     # s ekstra per lag etter knekken
