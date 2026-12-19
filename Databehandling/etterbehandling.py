@@ -19,7 +19,7 @@ from math import hypot
 from statistics import median
 
 from felles import (BEHANDLET, EXCEL_FIL, LOGG_KOLONNER, META_KOLONNER,
-                    UBEHANDLET, tall, tid, tolk_mappenavn)
+                    UBEHANDLET, er_loggfil, lag_buer, tall, tid, tolk_mappenavn)
 
 # ======================== ENDRBARE VERDIER ========================
 MAKS_PAUSE_MIN = 60
@@ -267,25 +267,14 @@ def del_i_lag(rader):
 # -------------------- sammenhengende logg --------------------
 def buer(rader):
     """[(start, stopp)] for hver bue i en raafil, fra RX:start/RX:stop.
-    Korte buer (falske starter) slaas sammen med neste bue."""
-    par, aapen = [], None
-    for r in rader:
-        w = r[KOL["word"]]
-        if w not in ("RX:start", "RX:stop") or (t := tid(r[0])) is None:
-            continue
-        if w == "RX:start" and aapen is None:
-            aapen = t
-        elif w == "RX:stop" and aapen is not None:
-            par.append([aapen, t])
-            aapen = None
-    ut = []
-    for a, b in par:
-        if ut and (ut[-1][1] - ut[-1][0]).total_seconds() < MIN_BUE_S \
-                and (a - ut[-1][1]).total_seconds() <= MAKS_FALSK_START_PAUSE_S:
-            ut[-1][1] = b
-        else:
-            ut.append([a, b])
-    return ut
+    Korte buer (falske starter) slaas sammen med neste bue eller forkastes. Starter fila
+    midt i et lag (stopp uten start) eller slutter midt i et lag, tas den delvise buen med."""
+    tider = [t for r in rader if (t := tid(r[0])) is not None]
+    hend = [(t, "start" if r[KOL["word"]] == "RX:start" else "stop") for r in rader
+            if r[KOL["word"]] in ("RX:start", "RX:stop") and (t := tid(r[0])) is not None]
+    if not tider:
+        return []
+    return [(a, b) for a, b, _ in lag_buer(hend, tider[0], tider[-1], MIN_BUE_S, MAKS_FALSK_START_PAUSE_S)]
 
 
 def del_paa_bue(rader, buer_):
@@ -298,9 +287,11 @@ def del_paa_bue(rader, buer_):
 
 
 def flere_buer(kilde):
-    """Rask sjekk: har raafila mer enn en buestart?"""
+    """Rask sjekk: er dette en sammenhengende logg (mer enn en bue, eller en bue som
+    starter/slutter utenfor fila)?"""
     with kilde.open(encoding="utf-8-sig", errors="replace") as fh:
-        return fh.read().count("RX:start") > 1
+        tekst = fh.read()
+    return tekst.count("RX:start") + tekst.count("RX:stop") > 2
 
 
 # -------------------- hovedfunksjon --------------------
@@ -317,7 +308,8 @@ def etterbehandle(mappe="", skriv=True, overskriv=False):
     for testmappe in sorted([inn, *inn.rglob("*")]):
         if not testmappe.is_dir():
             continue
-        filer = [f for f in testmappe.glob("*.csv") if not f.name.lower().endswith("_static.csv")]
+        filer = [f for f in testmappe.glob("*.csv")
+                 if not f.name.lower().endswith("_static.csv") and er_loggfil(f)]
         if not filer:
             continue
         rel = testmappe.relative_to(UBEHANDLET)
@@ -364,7 +356,7 @@ def etterbehandle(mappe="", skriv=True, overskriv=False):
                     if flere_buer(f):
                         rader = les_raalogg(f)
                         b = buer(rader)
-                        if len(b) > 1:
+                        if b:
                             deler = del_paa_bue(rader, b)
                     if deler is None:   # vanlig: en raafil = ett lag
                         nr += 1

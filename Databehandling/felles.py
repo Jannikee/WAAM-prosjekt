@@ -28,6 +28,7 @@ RAPPORT = BASE_DIR / "Rapport"
 EXCEL_FIL = BASE_DIR / "Vegg_test_str_målinger.xlsx"
 
 STANDARD_TRAD_MM = 1.2   # brukes naar mappenavnet ikke sier noe om traad
+MATRISE_TRAD_MM = 1.0    # D-kjoringene (testmatrisen) er sveiset med 1,0 mm
 
 # ===================== KOLONNER I BEHANDLEDE FILER =====================
 LOGG_KOLONNER = [
@@ -91,10 +92,11 @@ def tolk_mappenavn(navn):
     Hvis forste tall er minst (L_7_80) tolkes det som FART_STROM og byttes om.
     Returnerer None hvis navnet ikke kan tolkes.
     """
-    # Testmatrisen: D1_B1, D12_B2 ... (kjoring D<nr>, blokk B<nr>). Strom/fart staar i
-    # testmatrisen, ikke i navnet, saa de settes tomme.
-    if re.fullmatch(r"D\d+_B\d+(_.*)?", navn, re.I):
-        return dict(type="Test", strom=None, fart=None, trad=STANDARD_TRAD_MM, overlapp=None,
+    # Testmatrisen: D1_B1, D12_B2, D2_M1 ... (design D<nr>, blokk B<nr> eller matrisekjoring M<nr>).
+    # Strom/fart staar i testmatrisen, ikke i navnet, saa de settes tomme. Alle D-kjoringer er
+    # sveiset med 4043 1,0 mm (synergi 3048/3408).
+    if re.fullmatch(r"D\d+_[BM]\d+(_.*)?", navn, re.I):
+        return dict(type="Test", strom=None, fart=None, trad=MATRISE_TRAD_MM, overlapp=None,
                     har_pl=False, torrkjoring=False, beskrivelse=navn, opprinnelig_navn=navn)
 
     deler = navn.split("_")
@@ -159,6 +161,48 @@ def tolk_mappenavn(navn):
                 trad=trad if trad is not None else STANDARD_TRAD_MM,
                 overlapp=overlapp, har_pl=har_pl, torrkjoring=torrkjoring,
                 beskrivelse="_".join(beskrivelse), opprinnelig_navn=navn)
+
+
+# ======================= RAAFILER =======================
+def er_loggfil(fil):
+    """True for loggerens raafiler (har en stream-kolonne). IR-bilder (ir1_N.csv) og
+    TopView-eksport (TC_*.csv) har ikke det og hoppes over."""
+    try:
+        with Path(fil).open(encoding="utf-8-sig", errors="replace") as fh:
+            header = fh.readline()
+    except OSError:
+        return False
+    return "stream" in [h.strip().strip('"').lower() for h in header.split(",")]
+
+
+def lag_buer(hendelser, t_forste, t_siste, min_bue_s=15.0, maks_falsk_pause_s=120.0):
+    """Bue-intervaller [start, stopp, delvis] fra en sortert liste (tid, "start"/"stop").
+
+    * Stopp uten start (loggen startet midt i et lag): buen regnes fra t_forste (delvis).
+    * Start uten stopp (loggen sluttet midt i et lag): buen regnes til t_siste (delvis).
+    * Korte buer (< min_bue_s) slaas sammen med neste bue hvis den kommer innen
+      maks_falsk_pause_s, ellers forkastes de (falsk start). Delvise buer beholdes alltid.
+    """
+    par, aapen = [], None
+    for t, typ in hendelser:
+        if typ == "start":
+            if aapen is None:
+                aapen = t
+        elif aapen is not None:
+            par.append([aapen, t, False])
+            aapen = None
+        elif not par:
+            par.append([t_forste, t, True])
+    if aapen is not None:
+        par.append([aapen, t_siste, True])
+    ut = []
+    for a, b, delvis in par:
+        if ut and not ut[-1][2] and (ut[-1][1] - ut[-1][0]).total_seconds() < min_bue_s \
+                and (a - ut[-1][1]).total_seconds() <= maks_falsk_pause_s:
+            ut[-1][1], ut[-1][2] = b, delvis
+        else:
+            ut.append([a, b, delvis])
+    return [x for x in ut if x[2] or (x[1] - x[0]).total_seconds() >= min_bue_s]
 
 
 # ======================= LES BEHANDLEDE FILER =======================

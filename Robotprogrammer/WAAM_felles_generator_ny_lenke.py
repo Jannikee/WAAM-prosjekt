@@ -58,7 +58,7 @@ LAG_OVERSIKT = True             # Lagrer oversikt (type, parametere, dato) i map
 # Basisgeometri og lag
 LENGDE = 100.0                 # RETT: hel lengde; L: total; U: per arm
 ANTALL_LAG = 16
-LAGHOYDE = 1.4                 #1.8 eller 1.2/1.3
+LAGHOYDE = 1.4                 #1.8 eller 1.2/1.3 1.4
 X_START, Y_START, Z_START = -75.0, -66.0, 82
 VEKSLENDE = True
 FLERE_PUNKTER = True
@@ -172,7 +172,7 @@ VINKEL_U = (RX, RY, RZ)
 SIDEVINKEL = 0.0      # + = brenneren lener ut mot siden UTEN sveis (høyre i
                       #     kjøreretningen på lag 1), buen peker inn mot nabostrengen.
                       # - = motsatt side
-KJOREVINKEL = 20.0     # + = stikkende (buen peker framover), - = slepende
+KJOREVINKEL = 0.0     # + = stikkende (buen peker framover), - = slepende
 # Ved hjørner/svinger reises brenneren opp til loddrett, og legges ned igjen
 # på andre siden. Den står loddrett i selve hjørnet.
 OPP_VED_L = True      # reis opp ved 90-graders hjørner
